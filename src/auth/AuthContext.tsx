@@ -23,12 +23,14 @@ import {
   appleLogin as apiAppleLogin,
   deleteAccount as apiDeleteAccount,
   DEFAULT_BASE_URL,
+  getCheckinStatus,
   getUserStatus,
   login as apiLogin,
   logout as apiLogout,
   setBaseUrl,
   setBasicAuth,
   setUnauthorizedHandler,
+  submitCheckin,
 } from '@/api/client';
 import type { UserStatus } from '@/api/types';
 import {
@@ -142,6 +144,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return () => setUnauthorizedHandler(null);
   }, []);
+
+  // 自动签到：当前账号登录成功后静默执行一次（幂等——后端每天限一次，先查今日已签到则跳过）。
+  // 失败静默，下次打开 App 重新登录时再试，不打断用户操作。
+  useEffect(() => {
+    if (!authenticated) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const checked = await getCheckinStatus();
+        if (cancelled || checked) return;
+        const token = await obtainCaptchaToken(baseUrl);
+        if (cancelled) return;
+        await submitCheckin(token);
+      } catch {
+        // 静默失败：已签到 / 网络异常等，下次再试
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticated, baseUrl]);
 
   // 保险库解锁后：VaultProvider 已把合并的账号回写到明文存储，重新加载以刷新界面，
   // 并让 loadSavedAccounts 把最新账号同步进保险库加密存储。
