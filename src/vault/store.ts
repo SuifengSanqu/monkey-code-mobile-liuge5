@@ -73,6 +73,17 @@ export function mergeAccounts(local: SavedAccount[], cloud: SavedAccount[]): Sav
   return merged.slice(0, MAX_ACCOUNTS);
 }
 
+/**
+ * 合并两份 VaultData（用于合并多个云端账号槽位的数据副本），
+ * 账号/凭证各自按 id + 时间戳去重，不写本地存储。
+ */
+export function mergeVaultData(a: VaultData, b: VaultData): VaultData {
+  return {
+    accounts: mergeAccounts(a.accounts, b.accounts),
+    credentials: mergeCredentials(a.credentials, b.credentials),
+  };
+}
+
 export function emptyVaultData(): VaultData {
   return { accounts: [], credentials: [] };
 }

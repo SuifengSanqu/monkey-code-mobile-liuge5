@@ -183,7 +183,7 @@ export default function VaultScreen() {
   }, [vault]);
 
   const statusLine = vault.status === 'unset'
-    ? '设置主密码后，账号与平台 Token 将加密保存；云同步数据按同步邮箱关联'
+    ? '设置主密码后，账号与平台 Token 将加密保存；云同步数据按登录账号关联'
     : vault.status === 'locked'
       ? '保险库已开启，输入主密码解锁'
       : '保险库已解锁';
@@ -219,7 +219,7 @@ export default function VaultScreen() {
                   <Label text="同步邮箱（云端数据按它关联）" t={t} />
                   <TextInput value={syncAccountInput} onChangeText={setSyncAccountInput} placeholder={primaryEmail ? `留空则用登录账号 ${primaryEmail}` : '你的登录邮箱'} placeholderTextColor={t.tx3}
                     autoCapitalize="none" autoCorrect={false} keyboardType="email-address" style={fieldStyle(focused, 'syncAccount', t)} {...focusProps('syncAccount')} />
-                  <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 10 }}>地址、Token、邮箱需一起填写。同一邮箱 + 相同主密码即可跨设备 / 重装恢复账号与 Token；不配置则仅本地加密保存。</Text>
+                  <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 10 }}>地址、Token、邮箱需一起填写。同一主密码下，设备上登录过任一账号即可跨设备 / 重装恢复账号与 Token；不配置则仅本地加密保存。</Text>
                 </SectionCard>
               </View>
 
@@ -233,7 +233,7 @@ export default function VaultScreen() {
                 <Label text="主密码" t={t} top={10} />
                 <TextInput value={unlockPw} onChangeText={setUnlockPw} placeholder="输入主密码" placeholderTextColor={t.tx3}
                   secureTextEntry autoCapitalize="none" autoCorrect={false} style={fieldStyle(focused, 'unlock', t)} {...focusProps('unlock')} />
-                <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 12 }}>解锁时会按同步邮箱从云端拉取最新加密数据并解密合并（与主密码是否变更无关）。</Text>
+                <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 12 }}>解锁时会从云端拉取本机所有已登录账号对应的加密数据并解密合并。</Text>
               </SectionCard>
               <View style={{ marginTop: 18 }}>
                 <PrimaryButton block label={busyUnlock ? '解锁中…' : '解锁'} icon={busyUnlock ? undefined : 'check'} disabled={busyUnlock} onPress={onUnlock} />

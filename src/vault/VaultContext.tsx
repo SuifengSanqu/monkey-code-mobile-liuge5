@@ -24,6 +24,7 @@ import {
   makeCredentialId,
   mergeAccounts,
   mergeCredentials,
+  mergeVaultData,
   type SyncConfig,
   type VaultCredential,
   type VaultData,
@@ -98,6 +99,101 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
 
   const syncConfigured = !!syncUrl && !!syncToken;
 
+  /**
+   * 本机所有账号邮箱（当前激活账号优先、去重）。云端槽位 key 由每个邮箱派生，
+   * 设备上登录过任一已同步账号，都能从对应槽位拉到完整数据。
+   */
+  const listAccountEmails = useCallback(async (): Promise<string[]> => {
+    const accounts = await getSavedAccounts();
+    const activeId = await getActiveAccountId();
+    const ordered = [...accounts].sort((a, b) => {
+      if (a.id === activeId) return -1;
+      if (b.id === activeId) return 1;
+      return 0;
+    });
+    return Array.from(new Set(ordered.map((a) => a.email).filter((e): e is string => !!e)));
+  }, []);
+
+  /** 云同步目标邮箱：持久化同步账号优先，其次本机全部账号邮箱。 */
+  const syncTargetEmails = useCallback(async (): Promise<string[]> => {
+    const emails = await listAccountEmails();
+    if (syncAccount && !emails.includes(syncAccount)) return [syncAccount, ...emails];
+    return emails;
+  }, [listAccountEmails, syncAccount]);
+
+  /** 把密文推送到本机所有账号槽位（任一成功即视为同步成功）。extraEmails 用于补充本机尚未登录的同步邮箱。 */
+  const pushAll = useCallback(
+    async (cipher: string, url: string | null, token: string | null, extraEmails?: string[]): Promise<void> => {
+      if (!url || !token) return;
+      const targets = Array.from(new Set([...(extraEmails ?? []), ...(await syncTargetEmails())]));
+      if (!targets.length) return;
+      let ok = false;
+      let lastErr: unknown = null;
+      for (const email of targets) {
+        try {
+          await pushSyncData(url, await deriveSyncKey(email), cipher, token);
+          ok = true;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (ok) {
+        setLastSyncAt(Date.now());
+        setSyncError(null);
+      } else if (lastErr) {
+        setSyncError(lastErr instanceof Error ? lastErr.message : '同步失败，将稍后重试');
+      }
+    },
+    [syncTargetEmails],
+  );
+
+  /**
+   * 拉取并合并本机所有账号槽位的云端数据。
+   * strictEmail：该槽位若存在密文但无法用当前主密码解锁则抛错（用于首次开启时防止覆盖）。
+   */
+  const fetchCloudData = useCallback(
+    async (pw: string, token: string, url: string, strictEmail?: string): Promise<{ data: VaultData | null; legacyKey: string | null }> => {
+      const targets = await syncTargetEmails();
+      let merged: VaultData | null = null;
+      let legacyKey: string | null = null;
+      for (const email of targets) {
+        const key = await deriveSyncKey(email);
+        let cipher: string | null = null;
+        try {
+          cipher = await fetchSyncData(url, key, token);
+        } catch {
+          continue; // 网络错误跳过该槽位
+        }
+        if (!cipher) continue;
+        try {
+          const parsed = JSON.parse(await decryptString(cipher, pw)) as VaultData;
+          merged = merged ? mergeVaultData(merged, parsed) : parsed;
+        } catch {
+          if (strictEmail && email === strictEmail) {
+            throw new Error('云端已存在该账号的数据，但无法用当前主密码解锁。请确认主密码与首次设置时一致，或先重置保险库再开启');
+          }
+          // 其余槽位解不开则跳过（可能是其他主密码的残留槽位）
+        }
+      }
+      // 旧版按主密码派生的槽位（迁移）
+      if (!merged) {
+        legacyKey = await deriveLegacySyncKey(pw);
+        try {
+          const legacyCipher = await fetchSyncData(url, legacyKey, token);
+          if (legacyCipher) {
+            merged = JSON.parse(await decryptString(legacyCipher, pw)) as VaultData;
+          } else {
+            legacyKey = null;
+          }
+        } catch {
+          legacyKey = null;
+        }
+      }
+      return { data: merged, legacyKey };
+    },
+    [syncTargetEmails],
+  );
+
   // 解锁后的统一持久化：写本地密文 + 推送到云端（推送失败不阻断本地保存）。
   const persist = useCallback(
     async (next: VaultData): Promise<void> => {
@@ -106,20 +202,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       const cipher = await encryptString(JSON.stringify(next), pw);
       await AsyncStorage.setItem(VAULT_KEY_DATA, cipher);
       setData(next);
-      const url = syncUrl;
-      const token = syncToken;
-      const syncKey = syncKeyRef.current;
-      if (url && token && syncKey) {
-        try {
-          await pushSyncData(url, syncKey, cipher, token);
-          setLastSyncAt(Date.now());
-          setSyncError(null);
-        } catch (e) {
-          setSyncError(e instanceof Error ? e.message : '同步失败，将稍后重试');
-        }
-      }
+      await pushAll(cipher, syncUrl, syncToken);
     },
-    [syncUrl, syncToken],
+    [pushAll, syncUrl, syncToken],
   );
 
   const setConfigured = useCallback(
@@ -202,17 +287,12 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
 
       // 先拉取云端再合并，避免新设备空数据覆盖云端已有数据。
       let cloudData: VaultData | null = null;
-      const syncKey = identity ? await deriveSyncKey(identity) : null;
-      if (url && token && syncKey) {
+      let legacyKey: string | null = null;
+      if (url && token) {
         try {
-          const cloudCipher = await fetchSyncData(url, syncKey, token);
-          if (cloudCipher) {
-            try {
-              cloudData = JSON.parse(await decryptString(cloudCipher, pw)) as VaultData;
-            } catch {
-              throw new Error('云端已存在该账号的数据，但无法用当前主密码解锁。请确认主密码与首次设置时一致，或先重置保险库再开启');
-            }
-          }
+          const r = await fetchCloudData(pw, token, url, identity ?? undefined);
+          cloudData = r.data;
+          legacyKey = r.legacyKey;
         } catch (e) {
           if (e instanceof Error && e.message.includes('无法用当前主密码解锁')) throw e;
           // 云端不可达不阻断开启，保留本地数据
@@ -222,25 +302,22 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       const merged = await mergeAndApply({ accounts: existing, credentials: [] }, cloudData);
       const cipher = await encryptString(JSON.stringify(merged), pw);
       masterPwRef.current = pw;
-      syncKeyRef.current = syncKey;
+      syncKeyRef.current = identity ? await deriveSyncKey(identity) : null;
       await AsyncStorage.multiSet([
         [VAULT_KEY_SETUP, '1'],
         [VAULT_KEY_VERIFIER, verifier],
         [VAULT_KEY_DATA, cipher],
       ]);
-      if (url && token && syncKey) {
-        try {
-          await pushSyncData(url, syncKey, cipher, token);
-          setLastSyncAt(Date.now());
-          setSyncError(null);
-        } catch (e) {
-          setSyncError(e instanceof Error ? e.message : '同步失败，将稍后重试');
+      if (url && token) {
+        await pushAll(cipher, url, token, identity ? [identity] : undefined);
+        if (legacyKey) {
+          try { await deleteSyncData(url, legacyKey, token); } catch { /* 忽略 */ }
         }
       }
       setData(merged);
       setStatus('unlocked');
     },
-    [setConfigured, mergeAndApply],
+    [setConfigured, mergeAndApply, fetchCloudData, pushAll],
   );
 
   const unlockVault = useCallback(
@@ -264,21 +341,17 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       masterPwRef.current = pw;
 
       const identity = await resolveSyncIdentity();
-      const syncKey = identity ? await deriveSyncKey(identity) : null;
-      syncKeyRef.current = syncKey;
+      syncKeyRef.current = identity ? await deriveSyncKey(identity) : null;
 
       let cloudData: VaultData | null = null;
       let legacyKey: string | null = null; // 旧版按主密码派生的槽位，命中后迁移到新槽位
       const url = syncUrl;
       const token = syncToken;
-      if (url && token && syncKey) {
+      if (url && token) {
         try {
-          let cloudCipher = await fetchSyncData(url, syncKey, token);
-          if (!cloudCipher) {
-            legacyKey = await deriveLegacySyncKey(pw);
-            cloudCipher = await fetchSyncData(url, legacyKey, token);
-          }
-          if (cloudCipher) cloudData = JSON.parse(await decryptString(cloudCipher, pw)) as VaultData;
+          const r = await fetchCloudData(pw, token, url);
+          cloudData = r.data;
+          legacyKey = r.legacyKey;
         } catch {
           // 云端不可达不阻断解锁，保留本地数据
         }
@@ -287,23 +360,17 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       const merged = await mergeAndApply(localData, cloudData);
       const cipher = await encryptString(JSON.stringify(merged), pw);
       await AsyncStorage.setItem(VAULT_KEY_DATA, cipher);
-      if (url && token && syncKey) {
-        try {
-          await pushSyncData(url, syncKey, cipher, token);
-          if (legacyKey) {
-            // 旧槽位数据已迁移，清理旧槽位
-            try { await deleteSyncData(url, legacyKey, token); } catch { /* 忽略 */ }
-          }
-          setLastSyncAt(Date.now());
-          setSyncError(null);
-        } catch (e) {
-          setSyncError(e instanceof Error ? e.message : '同步失败，将稍后重试');
+      if (url && token) {
+        await pushAll(cipher, url, token);
+        if (legacyKey) {
+          // 旧槽位数据已迁移，清理旧槽位
+          try { await deleteSyncData(url, legacyKey, token); } catch { /* 忽略 */ }
         }
       }
       setData(merged);
       setStatus('unlocked');
     },
-    [syncUrl, syncToken, mergeAndApply, resolveSyncIdentity],
+    [syncUrl, syncToken, mergeAndApply, resolveSyncIdentity, fetchCloudData, pushAll],
   );
 
   const lockVault = useCallback(() => {
@@ -317,31 +384,17 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     async (sync: SyncConfig) => {
       const { url, token } = await setConfigured(sync);
       if (!url || !token || !masterPwRef.current) return;
-      let syncKey = syncKeyRef.current;
       const explicit = sync?.account?.trim();
-      if (explicit) {
-        syncKey = await deriveSyncKey(explicit);
-      } else if (!syncKey) {
-        const identity = await resolveSyncIdentity();
-        if (identity) syncKey = await deriveSyncKey(identity);
-      }
-      syncKeyRef.current = syncKey;
-      if (!syncKey) return;
+      syncKeyRef.current = explicit ? await deriveSyncKey(explicit) : null;
       let next: VaultData;
       if (data) next = data;
       else next = { accounts: await getSavedAccounts(), credentials: [] };
       const cipher = await encryptString(JSON.stringify(next), masterPwRef.current);
       await AsyncStorage.setItem(VAULT_KEY_DATA, cipher);
       setData(next);
-      try {
-        await pushSyncData(url, syncKey, cipher, token);
-        setLastSyncAt(Date.now());
-        setSyncError(null);
-      } catch (e) {
-        setSyncError(e instanceof Error ? e.message : '同步失败，将稍后重试');
-      }
+      await pushAll(cipher, url, token, explicit ? [explicit] : undefined);
     },
-    [setConfigured, data, resolveSyncIdentity],
+    [setConfigured, data, pushAll],
   );
 
   const changeMasterPassword = useCallback(
@@ -362,18 +415,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       // 不再产生新的云端空槽（旧版本此处会派生新 key，导致数据"消失"）。
       const url = syncUrl;
       const token = syncToken;
-      const syncKey = syncKeyRef.current;
-      if (url && token && syncKey) {
-        try {
-          await pushSyncData(url, syncKey, cipher, token);
-          setLastSyncAt(Date.now());
-          setSyncError(null);
-        } catch (e) {
-          setSyncError(e instanceof Error ? e.message : '同步失败，将稍后重试');
-        }
+      if (url && token) {
+        await pushAll(cipher, url, token);
       }
     },
-    [data, syncUrl, syncToken],
+    [data, syncUrl, syncToken, pushAll],
   );
 
   const upsertCredential = useCallback(
@@ -415,23 +461,28 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   );
 
   const restoreFromCloud = useCallback(async (): Promise<boolean> => {
-    if (!masterPwRef.current || !syncKeyRef.current) return false;
+    if (!masterPwRef.current) return false;
     const url = syncUrl;
     if (!url) throw new Error('尚未配置同步地址');
-    const cloudCipher = await fetchSyncData(url, syncKeyRef.current, syncToken ?? undefined);
-    if (!cloudCipher) return false;
-    const cloudData = JSON.parse(await decryptString(cloudCipher, masterPwRef.current)) as VaultData;
-    const merged = await mergeAndApply(data, cloudData);
+    const token = syncToken;
+    if (!token) throw new Error('尚未配置同步 Token');
+    const r = await fetchCloudData(masterPwRef.current, token, url);
+    if (!r.data) return false;
+    const merged = await mergeAndApply(data, r.data);
     await persist(merged);
     return true;
-  }, [syncUrl, syncToken, data, persist, mergeAndApply]);
+  }, [syncUrl, syncToken, data, persist, mergeAndApply, fetchCloudData]);
 
   const resetVault = useCallback(async () => {
     const url = syncUrl;
     const token = syncToken;
-    const syncKey = syncKeyRef.current;
-    if (url && token && syncKey) {
-      try { await deleteSyncData(url, syncKey, token); } catch { /* 云端清理失败不阻断 */ }
+    if (url && token) {
+      const targets = await syncTargetEmails();
+      for (const email of targets) {
+        try {
+          await deleteSyncData(url, await deriveSyncKey(email), token);
+        } catch { /* 云端清理失败不阻断 */ }
+      }
     }
     masterPwRef.current = null;
     syncKeyRef.current = null;
@@ -443,7 +494,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     setLastSyncAt(null);
     setSyncError(null);
     setStatus('unset');
-  }, [syncUrl, syncToken]);
+  }, [syncUrl, syncToken, syncTargetEmails]);
 
   const value = useMemo<VaultContextValue>(
     () => ({
