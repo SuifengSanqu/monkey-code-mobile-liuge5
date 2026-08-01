@@ -2,7 +2,7 @@
  * 云同步客户端：对接 Cloudflare Workers。
  *
  * GET  /sync?key=<syncId>                    → 取回密文（null=云端还没有）
- * PUT  /sync  { key, data }  + Bearer token  → 上传密文
+ * PUT  /sync?key=<syncId> { data } + Bearer  → 上传密文（key 从 URL 取，同 GET/DELETE）
  * DEL  /sync?key=<syncId>  + Bearer token    → 清空
  */
 const TIMEOUT_MS = 15000;
@@ -57,10 +57,10 @@ export async function pushSyncData(baseUrl: string, syncId: string, data: string
   let resp: Response;
   try {
     resp = await withTimeout(
-      fetch(`${url}/sync`, {
+      fetch(`${url}/sync?key=${encodeURIComponent(syncId)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ key: syncId, data }),
+        body: JSON.stringify({ data }),
       }),
     );
   } catch (e) {

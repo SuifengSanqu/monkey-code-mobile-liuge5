@@ -11,7 +11,7 @@ MonkeyCode 移动端「安全存储」功能的云同步后端（Cloudflare Work
 | 方法   | 路径            | 说明                                                              | 鉴权 |
 |--------|-----------------|-------------------------------------------------------------------|------|
 | GET    | `/sync?key=`    | 拉取密文（key 为移动端主密码派生的 syncId，无钥不可解）             | 无   |
-| PUT    | `/sync`         | 上传 `{ key, data }`，data ≤ 1MB                                    | Bearer SYNC_TOKEN |
+| PUT    | `/sync?key=`    | 上传 `{ data }`，data ≤ 1MB；key 从 URL 参数取（与 GET/DELETE 一致）  | Bearer SYNC_TOKEN |
 | DELETE | `/sync?key=`    | 清空密文                                                          | Bearer SYNC_TOKEN |
 | OPTIONS| *               | CORS 预检                                                         | 无   |
 

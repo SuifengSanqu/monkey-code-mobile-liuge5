@@ -11,3 +11,8 @@ id = "d8bd7476ad62493cacd8964620210b41"
 
 # 2) 写鉴权 Token（部署后务必用 `npx wrangler secret put SYNC_TOKEN` 配置，
 #    不要直接写在这里）
+
+# 3) 自定义域名：国内 workers.dev 域名被 DNS 污染，绑定自定义域名替代
+[[routes]]
+pattern = "monkeycode.maxbox.ccwu.cc"
+custom_domain = true
