@@ -158,8 +158,24 @@ export async function verifyMasterPassword(masterPw: string, verifier: string, i
   return diff === 0;
 }
 
-/** 云同步定位标识：由主密码派生，解锁后可算出，用它从云端找到自己的密文。 */
-export async function deriveSyncId(masterPw: string): Promise<string> {
+/**
+ * 云同步定位标识：由同步身份（账号邮箱）派生，与该账号解耦的独立 256-bit 值。
+ * 云端数据按此 key 寻址；换主密码不影响 key（改密只重加密、槽位不变）。
+ */
+export async function deriveSyncKey(identity: string): Promise<string> {
+  const c = loadBackend();
+  const hash = c.createHash('sha256');
+  const digest = hash.update(toBytes(`monkeycode-sync-account:${identity}`)).digest();
+  const d = digest instanceof Uint8Array ? digest : new Uint8Array(digest);
+  const b64 = toBase64(d).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `acc_v1_${b64}`;
+}
+
+/**
+ * 旧版云端槽位标识（由主密码派生）。仅用于解锁时把旧版数据迁移到按账号派生的新槽位，
+ * 新版本不再用它寻址。
+ */
+export async function deriveLegacySyncKey(masterPw: string): Promise<string> {
   const c = loadBackend();
   const hash = c.createHash('sha256');
   const digest = hash.update(toBytes(`monkeycode-sync:${masterPw}`)).digest();

@@ -23,6 +23,8 @@ export interface SyncConfig {
   url: string;
   /** Workers 的写鉴权 token，随配置保存。 */
   token?: string;
+  /** 同步身份（账号邮箱），用于派生云端数据槽位 key；缺省时取本机主账号邮箱。 */
+  account?: string;
 }
 
 // AsyncStorage keys
@@ -31,6 +33,7 @@ export const VAULT_KEY_VERIFIER = 'mc.vault.verifier';
 export const VAULT_KEY_DATA = 'mc.vault.data';
 export const SYNC_KEY_URL = 'mc.sync.url';
 export const SYNC_KEY_TOKEN = 'mc.sync.token';
+export const SYNC_KEY_ACCOUNT = 'mc.sync.account';
 
 export const MAX_ACCOUNTS = 10;
 

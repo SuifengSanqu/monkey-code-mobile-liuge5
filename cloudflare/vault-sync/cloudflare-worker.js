@@ -12,14 +12,15 @@
  *    （也可在 wrangler.toml 写 [vars] SYNC_TOKEN = "..."，建议用 secret）
  *
  * 接口：
- *   GET    /sync?key=<syncId>                      拉取密文（带 Bearer token 更安全）
+ *   GET    /sync?key=<syncKey>                      拉取密文（带 Bearer token 更安全）
  *   PUT    /sync  { key, data }  + Bearer token    上传密文
- *   DELETE /sync?key=<syncId>  + Bearer token       清空密文
+ *   DELETE /sync?key=<syncKey>  + Bearer token       清空密文
  *
  * 安全说明：
  * - 存储的 data 是移动端 AES-256-GCM 加密后的密文，本服务不接触明文。
- * - syncId 由移动端主密码派生（256-bit），PUT/DELETE 还需匹配 SYNC_TOKEN。
- * - GET 允许带 token：未带时仅靠 syncId 保密（密文本身无钥不可解）。
+ * - syncKey 由移动端「同步身份（账号邮箱）」派生（256-bit），与主密码解耦；
+ *   PUT/DELETE 还需匹配 SYNC_TOKEN。
+ * - GET 允许带 token：未带时仅靠 syncKey 保密（密文本身无钥不可解）。
  */
 
 const CORS_HEADERS = {

@@ -1,9 +1,11 @@
 /**
  * 云同步客户端：对接 Cloudflare Workers。
  *
- * GET  /sync?key=<syncId>                    → 取回密文（null=云端还没有）
- * PUT  /sync?key=<syncId> { data } + Bearer  → 上传密文（key 从 URL 取，同 GET/DELETE）
- * DEL  /sync?key=<syncId>  + Bearer token    → 清空
+ * GET  /sync?key=<syncKey>                    → 取回密文（null=云端还没有）
+ * PUT  /sync?key=<syncKey> { data } + Bearer  → 上传密文（key 从 URL 取，同 GET/DELETE）
+ * DEL  /sync?key=<syncKey>  + Bearer token    → 清空
+ *
+ * syncKey 由移动端「同步身份（账号邮箱）」派生（256-bit），与主密码解耦。
  */
 const TIMEOUT_MS = 15000;
 
@@ -35,11 +37,11 @@ async function check(resp: Response): Promise<{ ok: boolean; data?: string | nul
 }
 
 /** 从云端拉取密文；云端无数据返回 null。token 非空时校验写鉴权（防枚举）。 */
-export async function fetchSyncData(baseUrl: string, syncId: string, token?: string): Promise<string | null> {
+export async function fetchSyncData(baseUrl: string, syncKey: string, token?: string): Promise<string | null> {
   const url = normalizeUrl(baseUrl);
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const target = `${url}/sync?key=${encodeURIComponent(syncId)}`;
+  const target = `${url}/sync?key=${encodeURIComponent(syncKey)}`;
   let resp: Response;
   try {
     resp = await withTimeout(fetch(target, { method: 'GET', headers }));
@@ -52,12 +54,12 @@ export async function fetchSyncData(baseUrl: string, syncId: string, token?: str
 }
 
 /** 上传密文到云端。 */
-export async function pushSyncData(baseUrl: string, syncId: string, data: string, token: string): Promise<void> {
+export async function pushSyncData(baseUrl: string, syncKey: string, data: string, token: string): Promise<void> {
   const url = normalizeUrl(baseUrl);
   let resp: Response;
   try {
     resp = await withTimeout(
-      fetch(`${url}/sync?key=${encodeURIComponent(syncId)}`, {
+      fetch(`${url}/sync?key=${encodeURIComponent(syncKey)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ data }),
@@ -71,12 +73,12 @@ export async function pushSyncData(baseUrl: string, syncId: string, data: string
 }
 
 /** 清空云端密文。 */
-export async function deleteSyncData(baseUrl: string, syncId: string, token: string): Promise<void> {
+export async function deleteSyncData(baseUrl: string, syncKey: string, token: string): Promise<void> {
   const url = normalizeUrl(baseUrl);
   let resp: Response;
   try {
     resp = await withTimeout(
-      fetch(`${url}/sync?key=${encodeURIComponent(syncId)}`, {
+      fetch(`${url}/sync?key=${encodeURIComponent(syncKey)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }),

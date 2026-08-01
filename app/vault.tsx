@@ -7,9 +7,10 @@
  * - 忘记主密码无法找回数据，请务必牢记。
  */
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '@/auth/AuthContext';
 import { Icons } from '@/components/Icons';
 import { GlassNav, PrimaryButton } from '@/components/ui';
 import { spacing, useTheme, type Theme } from '@/theme';
@@ -42,12 +43,20 @@ export default function VaultScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const vault = useVault();
+  const { savedAccounts, activeAccountId } = useAuth();
+
+  // 主账号邮箱：未显式填写同步邮箱时，云端数据按它关联
+  const primaryEmail = useMemo(() => {
+    const active = savedAccounts.find((a) => a.id === activeAccountId);
+    return active?.email || savedAccounts.find((a) => a.email)?.email || '';
+  }, [savedAccounts, activeAccountId]);
 
   // 设置态
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [syncUrl, setSyncUrl] = useState('');
   const [syncToken, setSyncToken] = useState('');
+  const [syncAccountInput, setSyncAccountInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [focused, setFocused] = useState<string | null>(null);
 
@@ -62,14 +71,16 @@ export default function VaultScreen() {
   const [newPw2, setNewPw2] = useState('');
   const [editUrl, setEditUrl] = useState('');
   const [editToken, setEditToken] = useState('');
+  const [editAccount, setEditAccount] = useState('');
   const [busyPanel, setBusyPanel] = useState(false);
 
   useEffect(() => {
     if (vault.status === 'unlocked') {
       setEditUrl(vault.syncUrl ?? '');
       setEditToken(vault.syncToken ?? '');
+      setEditAccount(vault.syncAccount ?? '');
     }
-  }, [vault.status, vault.syncUrl, vault.syncToken]);
+  }, [vault.status, vault.syncUrl, vault.syncToken, vault.syncAccount]);
 
   const focusProps = (name: string) => ({ onFocus: () => setFocused(name), onBlur: () => setFocused((f) => (f === name ? null : f)) });
 
@@ -83,16 +94,17 @@ export default function VaultScreen() {
     const token = syncToken.trim();
     if (url && !token) { Alert.alert('提示', '填写了同步地址，请一并填写同步 Token'); return; }
     if (!url && token) { Alert.alert('提示', '填写了同步 Token，请一并填写同步地址'); return; }
+    const account = syncAccountInput.trim() || undefined;
     setBusy(true);
     try {
-      await vault.setupVault(p, url ? { url, token } : undefined);
+      await vault.setupVault(p, url ? { url, token, account } : undefined);
       Alert.alert('已开启', '保险库已开启。账号与平台 Token 将加密保存并同步到云端。', [{ text: '好的', onPress: () => router.back() }]);
     } catch (e) {
       Alert.alert('开启失败', e instanceof Error ? e.message : '请稍后重试');
     } finally {
       setBusy(false);
     }
-  }, [busy, pw, pw2, syncUrl, syncToken, vault, router]);
+  }, [busy, pw, pw2, syncUrl, syncToken, syncAccountInput, vault, router]);
 
   const onUnlock = useCallback(async () => {
     if (busyUnlock) return;
@@ -135,7 +147,7 @@ export default function VaultScreen() {
     if (!url && token) { Alert.alert('提示', '填写了同步 Token，请一并填写同步地址'); return; }
     setBusyPanel(true);
     try {
-      await vault.setSyncConfig({ url, token });
+      await vault.setSyncConfig({ url, token, account: editAccount.trim() || undefined });
       setPanel('none');
       Alert.alert('已保存', url ? '云同步配置已更新。' : '已关闭云同步（本地加密保存仍生效）。');
     } catch (e) {
@@ -143,7 +155,7 @@ export default function VaultScreen() {
     } finally {
       setBusyPanel(false);
     }
-  }, [busyPanel, editUrl, editToken, vault]);
+  }, [busyPanel, editUrl, editToken, editAccount, vault]);
 
   const onRestore = useCallback(async () => {
     if (busyPanel) return;
@@ -171,7 +183,7 @@ export default function VaultScreen() {
   }, [vault]);
 
   const statusLine = vault.status === 'unset'
-    ? '设置主密码后，账号与平台 Token 将加密保存'
+    ? '设置主密码后，账号与平台 Token 将加密保存；云同步数据按同步邮箱关联'
     : vault.status === 'locked'
       ? '保险库已开启，输入主密码解锁'
       : '保险库已解锁';
@@ -204,7 +216,10 @@ export default function VaultScreen() {
                   <Label text="同步 Token（Workers 写鉴权）" t={t} />
                   <TextInput value={syncToken} onChangeText={setSyncToken} placeholder="部署 Worker 时生成的随机 Token" placeholderTextColor={t.tx3}
                     secureTextEntry autoCapitalize="none" autoCorrect={false} style={fieldStyle(focused, 'syncToken', t)} {...focusProps('syncToken')} />
-                  <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 10 }}>两者需一起填写。配置后可跨设备 / 重装恢复账号与 Token；不配置则仅本地加密保存。</Text>
+                  <Label text="同步邮箱（云端数据按它关联）" t={t} />
+                  <TextInput value={syncAccountInput} onChangeText={setSyncAccountInput} placeholder={primaryEmail ? `留空则用登录账号 ${primaryEmail}` : '你的登录邮箱'} placeholderTextColor={t.tx3}
+                    autoCapitalize="none" autoCorrect={false} keyboardType="email-address" style={fieldStyle(focused, 'syncAccount', t)} {...focusProps('syncAccount')} />
+                  <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 10 }}>地址、Token、邮箱需一起填写。同一邮箱 + 相同主密码即可跨设备 / 重装恢复账号与 Token；不配置则仅本地加密保存。</Text>
                 </SectionCard>
               </View>
 
@@ -218,7 +233,7 @@ export default function VaultScreen() {
                 <Label text="主密码" t={t} top={10} />
                 <TextInput value={unlockPw} onChangeText={setUnlockPw} placeholder="输入主密码" placeholderTextColor={t.tx3}
                   secureTextEntry autoCapitalize="none" autoCorrect={false} style={fieldStyle(focused, 'unlock', t)} {...focusProps('unlock')} />
-                <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 12 }}>解锁时会自动从云端拉取最新加密数据并解密合并。</Text>
+                <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 12 }}>解锁时会按同步邮箱从云端拉取最新加密数据并解密合并（与主密码是否变更无关）。</Text>
               </SectionCard>
               <View style={{ marginTop: 18 }}>
                 <PrimaryButton block label={busyUnlock ? '解锁中…' : '解锁'} icon={busyUnlock ? undefined : 'check'} disabled={busyUnlock} onPress={onUnlock} />
@@ -232,6 +247,7 @@ export default function VaultScreen() {
               <SectionCard title="状态" icon="shield" t={t}>
                 <InfoRow label="云同步" value={vault.syncConfigured ? '已开启' : '未开启'} t={t} />
                 <InfoRow label="同步地址" value={vault.syncUrl ?? '—'} t={t} monospace />
+                <InfoRow label="同步账号" value={vault.syncAccount ?? '—'} t={t} monospace />
                 {vault.lastSyncAt ? <InfoRow label="最近同步" value={new Date(vault.lastSyncAt).toLocaleString()} t={t} /> : null}
                 {vault.syncError ? <InfoRow label="同步异常" value={vault.syncError} t={t} danger /> : null}
                 <InfoRow label="平台 Token 数" value={`${vault.data?.credentials.length ?? 0} 个`} t={t} />
@@ -260,13 +276,15 @@ export default function VaultScreen() {
                       </View>
                     </View>
                   ) : null}
-                  <ActionRow icon="globe" label="云同步设置" sub={vault.syncConfigured ? '修改地址或 Token' : '开启后可在重装时恢复'} onPress={() => setPanel(panel === 'sync' ? 'none' : 'sync')} t={t} divider />
+                  <ActionRow icon="globe" label="云同步设置" sub={vault.syncConfigured ? '修改地址 / Token / 邮箱' : '开启后可在重装时恢复'} onPress={() => setPanel(panel === 'sync' ? 'none' : 'sync')} t={t} divider />
                   {panel === 'sync' ? (
                     <View style={{ paddingTop: 8 }}>
                       <Label text="同步地址" t={t} top={2} />
                       <TextInput value={editUrl} onChangeText={setEditUrl} placeholder="https://你的worker.workers.dev" placeholderTextColor={t.tx3} autoCapitalize="none" autoCorrect={false} keyboardType="url" style={fieldStyle(focused, 'editUrl', t)} {...focusProps('editUrl')} />
                       <Label text="同步 Token" t={t} />
                       <TextInput value={editToken} onChangeText={setEditToken} placeholder="Worker 写鉴权 Token" placeholderTextColor={t.tx3} secureTextEntry autoCapitalize="none" autoCorrect={false} style={fieldStyle(focused, 'editToken', t)} {...focusProps('editToken')} />
+                      <Label text="同步邮箱" t={t} />
+                      <TextInput value={editAccount} onChangeText={setEditAccount} placeholder="云端数据按此邮箱关联，与主密码无关" placeholderTextColor={t.tx3} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" style={fieldStyle(focused, 'editAccount', t)} {...focusProps('editAccount')} />
                       <View style={{ paddingVertical: 10 }}>
                         <PrimaryButton block label={busyPanel ? '保存中…' : '保存同步设置'} icon={busyPanel ? undefined : 'check'} disabled={busyPanel} onPress={onSaveSync} />
                       </View>
