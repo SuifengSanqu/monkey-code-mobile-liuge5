@@ -44,6 +44,11 @@ export async function getSavedAccounts(): Promise<SavedAccount[]> {
   return readAccounts();
 }
 
+/** 整表替换（保险库解锁 / 云端恢复后用合并结果回写本地工作副本）。 */
+export async function replaceSavedAccounts(accounts: SavedAccount[]): Promise<void> {
+  await writeAccounts(accounts);
+}
+
 export async function getActiveAccountId(): Promise<string | null> {
   return AsyncStorage.getItem(STORAGE_ACTIVE_ACCOUNT_ID);
 }

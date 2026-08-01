@@ -607,6 +607,8 @@ export default function ProfileScreen() {
             <Text style={{ fontSize: 12, fontWeight: '700', color: t.tx3, letterSpacing: 0.5, paddingHorizontal: 16, marginBottom: 2 }}>集成</Text>
             <Row icon="git" label="Git 账号" value="绑定代码仓库凭证" onPress={() => router.push('/git-identities')} />
             <Row icon="brain" label="自定义模型" value="接入自己的大模型" divider onPress={() => router.push('/models')} />
+            <Row icon="globe" label="自定义平台" value="集中管理各平台 Token" divider onPress={() => router.push('/credentials')} />
+            <Row icon="lock" label="安全存储" value="主密码 + 云端同步" divider onPress={() => router.push('/vault')} />
           </Card>
 
           {/* 外观：主题 + 点缀色 */}

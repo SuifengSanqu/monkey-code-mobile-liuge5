@@ -5,6 +5,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { obtainCaptchaToken } from '@/api/captcha';
@@ -40,6 +41,7 @@ import {
   updateAccountMeta,
   type SavedAccount,
 } from './AccountStorage';
+import { useVault, type VaultContextValue } from '@/vault/VaultContext';
 
 const STORAGE_BASE_URL = 'mc.baseUrl';
 const STORAGE_EMAIL = 'mc.email';
@@ -101,6 +103,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
 
+  // 保险库同步：用 ref 避免把 vault 塞进 loadSavedAccounts 依赖（vault.data 变化会导致
+  // loadSavedAccounts 重建，进而触发启动 effect 重跑，造成无谓的会话校验循环）。
+  const vault = useVault();
+  const vaultRef = useRef<VaultContextValue | null>(null);
+  vaultRef.current = vault;
+
   const loadSavedAccounts = useCallback(async () => {
     const [accounts, activeId] = await Promise.all([
       getSavedAccounts(),
@@ -108,6 +116,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ]);
     setSavedAccounts(accounts);
     setActiveAccountId(activeId);
+    // 保险库已解锁时，把最新明文账号同步进加密存储并推送云端（未解锁时 no-op）
+    void vaultRef.current?.syncAccounts(accounts);
   }, []);
 
   const doLogout = useCallback(async () => {
@@ -132,6 +142,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return () => setUnauthorizedHandler(null);
   }, []);
+
+  // 保险库解锁后：VaultProvider 已把合并的账号回写到明文存储，重新加载以刷新界面，
+  // 并让 loadSavedAccounts 把最新账号同步进保险库加密存储。
+  useEffect(() => {
+    if (vault.status === 'unlocked') void loadSavedAccounts();
+  }, [vault.status, loadSavedAccounts]);
 
   // 启动恢复：读取 baseUrl / 自动填充信息，并尝试用现有 Cookie 验证会话
   useEffect(() => {

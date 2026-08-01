@@ -9,6 +9,7 @@ import { LoadingView } from '@/components/ui';
 import { PreviewProvider } from '@/components/PreviewProvider';
 import { ThemeProvider, useTheme } from '@/theme';
 import { applyOta, useOtaAutoUpdate } from '@/updates/useOtaUpdate';
+import { VaultProvider } from '@/vault/VaultContext';
 
 function RootNav() {
   const { ready, authenticated } = useAuth();
@@ -51,6 +52,9 @@ function RootNav() {
       <Stack.Screen name="models" />
       {/* push 屏（非 modal）：用 GlassNav，modal 下 iOS 会顶部空白（同 git-identity-form） */}
       <Stack.Screen name="model-form" />
+      <Stack.Screen name="credentials" />
+      <Stack.Screen name="credential-form" />
+      <Stack.Screen name="vault" />
       <Stack.Screen name="git-identities" />
       {/* push 屏（非 modal）：从账号列表下钻编辑/新增，右滑进入；GlassNav 的 insets.top 在全屏 push 下才正确，
           若用 modal 则 iOS 上 insets.top 会与卡片偏移叠加，标题上方出现一大片空白。 */}
@@ -85,9 +89,11 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <KeyboardProvider>
         <ThemeProvider>
-          <AuthProvider>
-            <Themed />
-          </AuthProvider>
+          <VaultProvider>
+            <AuthProvider>
+              <Themed />
+            </AuthProvider>
+          </VaultProvider>
         </ThemeProvider>
       </KeyboardProvider>
     </SafeAreaProvider>

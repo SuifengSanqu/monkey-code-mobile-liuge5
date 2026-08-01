@@ -1,0 +1,13 @@
+# MonkeyCode 移动端「安全存储」云同步 Worker 部署配置
+name = "monkeycode-vault-sync"
+main = "cloudflare-worker.js"
+compatibility_date = "2024-11-01"
+
+# 1) 在 Cloudflare 控制台创建 KV namespace 后，把 id 填到这里
+#    Workers → KV → Create a namespace → monkeycode-vault-kv
+[[kv_namespaces]]
+binding = "SYNC_KV"
+id = "d8bd7476ad62493cacd8964620210b41"
+
+# 2) 写鉴权 Token（部署后务必用 `npx wrangler secret put SYNC_TOKEN` 配置，
+#    不要直接写在这里）

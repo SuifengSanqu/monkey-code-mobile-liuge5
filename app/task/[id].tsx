@@ -20,11 +20,12 @@ import { MicButton } from '@/components/MicButton';
 import { usePreview } from '@/components/PreviewProvider';
 import { useSpeechToText } from '@/speech/useSpeechToText';
 import { StreamBlock, type AnswerMap, type AnswerSubmitResult, type AnswerSubmitState } from '@/components/StreamBlocks';
-import { EmptyView, IconButton, LoadingView, Ring, RunTimer, Scrim, Toast, TypingDots } from '@/components/ui';
+import { EmptyView, IconButton, LoadingView, PickerSheet, Ring, RunTimer, Scrim, Toast, TypingDots } from '@/components/ui';
 import { modelLabel } from '@/config';
 import { decodeChunks, type ChatMessage } from '@/messages/handler';
 import { spacing, useTheme, type Theme } from '@/theme';
 import { formatTokens, modelDisplayName, taskDisplayName } from '@/utils/format';
+import { useVault } from '@/vault/VaultContext';
 
 const ROUNDS_PER_FETCH = 1;
 const POLL_INTERVAL = 10000;
@@ -101,6 +102,9 @@ export default function TaskDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const aiConsent = useAiConsent(); // 进入可交互任务前需先取得 AI 数据处理同意（App Store 2.1）
+  const vault = useVault();
+
+  const [tokenPickerOpen, setTokenPickerOpen] = useState(false);
 
   const [task, setTask] = useState<ProjectTask | null>(null);
   const [historyMessages, setHistoryMessages] = useState<ChatMessage[]>([]);
@@ -365,6 +369,38 @@ export default function TaskDetailScreen() {
     });
     clientRef.current = client; client.connect();
   }, [id, setLive, flashToast, clearDraft, handleReplyStatus]);
+
+  // 「使用 Token」：从保险库选平台，把 Token 作为文本消息注入当前对话
+  const onUseToken = useCallback(() => {
+    if (vault.status !== 'unlocked') {
+      Alert.alert('保险库未解锁', '请先在「安全存储」中解锁并添加平台 Token。', [
+        { text: '取消', style: 'cancel' },
+        { text: '去解锁', onPress: () => router.push('/vault') },
+      ]);
+      return;
+    }
+    const creds = vault.data?.credentials ?? [];
+    if (creds.length === 0) {
+      Alert.alert('还没有平台 Token', '请先在「自定义平台」中添加。', [
+        { text: '取消', style: 'cancel' },
+        { text: '去添加', onPress: () => router.push('/credentials') },
+      ]);
+      return;
+    }
+    setTokenPickerOpen(true);
+  }, [vault, router]);
+
+  const onPickToken = useCallback((key: string) => {
+    const cred = vault.data?.credentials.find((c) => c.id === key);
+    setTokenPickerOpen(false);
+    if (!cred) return;
+    handleSend(`请使用我的「${cred.platform}」Token：${cred.token}`, false);
+  }, [vault, handleSend]);
+
+  const tokenOptions = useMemo(
+    () => (vault.data?.credentials ?? []).map((c) => ({ key: c.id, title: c.platform, sub: c.note ? c.note : '点击注入到对话' })),
+    [vault.data],
+  );
 
   // 选图 → 逐张上传（先占位预览，上传完回填 url）。受 MAX_ATTACHMENTS 张数限制。
   const onAttach = useCallback(async () => {
@@ -662,6 +698,11 @@ export default function TaskDetailScreen() {
                     <Text style={{ color: t.acTx, fontSize: 12.5, fontWeight: '600' }}>{p.label}</Text>
                   </Pressable>
                 ))}
+                <Pressable disabled={!!restartBusy || sending} onPress={onUseToken}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: t.bg4, opacity: (restartBusy || sending) ? 0.5 : 1 }}>
+                  <Icons.key size={14} color={t.tx2} sw={2} />
+                  <Text style={{ color: t.tx2, fontSize: 12.5, fontWeight: '600' }}>使用 Token</Text>
+                </Pressable>
                 {DIRECT_COMMANDS.map((c) => {
                   const tone = cmdTone(c.tone, t);
                   return (
@@ -736,6 +777,15 @@ export default function TaskDetailScreen() {
       <FilesPanel visible={filesOpen} onClose={() => setFilesOpen(false)} control={controlRef.current} initialChanges={fileChanges} vmId={task?.virtualmachine?.id} />
       <PreviewSheet visible={previewOpen} ports={previewPorts} refreshing={portsRefreshing} activeUrl={preview && preview.taskId === id ? preview.url : undefined} onOpen={openInBrowser} onRefresh={refreshPorts} onClose={() => setPreviewOpen(false)} />
       <CopySheet visible={copyText != null} text={copyText ?? ''} onClose={() => setCopyText(null)} onCopyAll={onCopyAll} />
+
+      {/* 使用 Token：从保险库选择平台，注入当前对话 */}
+      <PickerSheet
+        visible={tokenPickerOpen}
+        title="选择平台 Token"
+        options={tokenOptions}
+        onPick={onPickToken}
+        onClose={() => setTokenPickerOpen(false)}
+      />
 
       {/* AI 数据处理同意：进入可交互（可对话）任务且未同意时弹出，未同意则退出该页 */}
       <AiConsentModal visible={interactive && aiConsent.status === 'needed'} onAgree={aiConsent.grant} onDecline={() => router.back()} />
