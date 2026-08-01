@@ -119,10 +119,18 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     async (sync?: SyncConfig) => {
       const url = sync?.url?.trim() ? sync.url.trim().replace(/\/+$/, '') : null;
       const token = sync?.token?.trim() ? sync.token.trim() : null;
-      if (url) await AsyncStorage.setItem(SYNC_KEY_URL, url);
-      if (token) await AsyncStorage.setItem(SYNC_KEY_TOKEN, token);
-      setSyncUrl((prev) => (url ? url : prev));
-      setSyncToken((prev) => (token ? token : prev));
+      if (url) {
+        await AsyncStorage.setItem(SYNC_KEY_URL, url);
+      } else {
+        await AsyncStorage.removeItem(SYNC_KEY_URL);
+      }
+      if (token) {
+        await AsyncStorage.setItem(SYNC_KEY_TOKEN, token);
+      } else {
+        await AsyncStorage.removeItem(SYNC_KEY_TOKEN);
+      }
+      setSyncUrl(url);
+      setSyncToken(token);
       return { url, token };
     },
     [],
@@ -145,8 +153,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         [VAULT_KEY_VERIFIER, verifier],
         [VAULT_KEY_DATA, cipher],
       ]);
-      setSyncUrl(url ?? syncUrl);
-      setSyncToken(token ?? syncToken);
+      setSyncUrl(url);
+      setSyncToken(token);
       if (url && token) {
         try {
           await pushSyncData(url, syncIdRef.current, cipher, token);
@@ -159,7 +167,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       setData(initial);
       setStatus('unlocked');
     },
-    [setConfigured, syncUrl, syncToken],
+    [setConfigured],
   );
 
   // 合并本地密文与云端密文（账号/凭证各自按时间去重合并），并回写明文账号存储。
@@ -242,10 +250,19 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         let next: VaultData;
         if (data) next = data;
         else next = { accounts: await getSavedAccounts(), credentials: [] };
-        await persist(next);
+        const cipher = await encryptString(JSON.stringify(next), masterPwRef.current);
+        await AsyncStorage.setItem(VAULT_KEY_DATA, cipher);
+        setData(next);
+        try {
+          await pushSyncData(url, syncIdRef.current, cipher, token);
+          setLastSyncAt(Date.now());
+          setSyncError(null);
+        } catch (e) {
+          setSyncError(e instanceof Error ? e.message : '同步失败，将稍后重试');
+        }
       }
     },
-    [setConfigured, data, persist],
+    [setConfigured, data],
   );
 
   const changeMasterPassword = useCallback(
