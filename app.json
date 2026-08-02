@@ -11,7 +11,7 @@
       "policy": "fingerprint"
     },
     "updates": {
-      "url": "https://monkeycode-ai.com/mobile/app/manifest",
+      "url": "https://u.expo.dev/51b21a2e-a8de-406c-bac4-b14671764b3f",
       "enabled": true,
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 0
