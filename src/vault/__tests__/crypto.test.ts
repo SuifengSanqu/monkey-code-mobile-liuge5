@@ -1,4 +1,4 @@
-import { decryptString, decryptWithKey, deriveKey, deriveLegacySyncKey, deriveSyncKey, encryptString, encryptWithKey, makeVerifier, utf8Decode, utf8Encode, verifyMasterPassword } from '@/vault/crypto';
+import { bytesEqual, decryptString, decryptWithKey, deriveKey, deriveKeyFromVerifier, deriveLegacySyncKey, deriveSyncKey, encryptString, encryptWithKey, makeVerifier, utf8Decode, utf8Encode, verifyMasterPassword } from '@/vault/crypto';
 
 const LOW_ITER = 1000;
 
@@ -26,6 +26,21 @@ describe('vault crypto', () => {
     const verifier = await makeVerifier('my-pass', LOW_ITER);
     expect(await verifyMasterPassword('my-pass', verifier, LOW_ITER)).toBe(true);
     expect(await verifyMasterPassword('my-pass-x', verifier, LOW_ITER)).toBe(false);
+  });
+
+  it('verifier 派生密钥确定性：同一密码+verifier 恒得同一密钥', async () => {
+    const verifier = await makeVerifier('my-pass', LOW_ITER);
+    const k1 = await deriveKeyFromVerifier('my-pass', verifier, LOW_ITER);
+    const k2 = await deriveKeyFromVerifier('my-pass', verifier, LOW_ITER);
+    expect(bytesEqual(k1, k2)).toBe(true);
+  });
+
+  it('verifier 派生密钥能解密其加密的数据', async () => {
+    const verifier = await makeVerifier('my-pass', LOW_ITER);
+    const key = await deriveKeyFromVerifier('my-pass', verifier, LOW_ITER);
+    const cipher = await encryptWithKey('你好 world 🎉 中文测试', key);
+    const plain = await decryptWithKey(cipher, key);
+    expect(plain).toBe('你好 world 🎉 中文测试');
   });
 
   it('云端槽位 key 对同账号稳定、不同账号不同', async () => {

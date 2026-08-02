@@ -55,8 +55,8 @@ export function mergeCredentials(local: VaultCredential[], cloud: VaultCredentia
 }
 
 /**
- * 合并本地与云端的账号列表（id 级去重，savedAt 新者优先）。
- * 本地为权威：同 id 时本地为准；本地没有的云端条目补进来。
+ * 合并本地与云端的账号列表（id 级去重，savedAt 新者优先，本地与云端平等竞争）。
+ * 无 id 的云端条目按 email 去重后以临时 id 补进来（避免重复导入同账号）。
  * 返回按 savedAt 降序、截断到 MAX_ACCOUNTS 的列表。
  */
 export function mergeAccounts(local: SavedAccount[], cloud: SavedAccount[]): SavedAccount[] {

@@ -14,8 +14,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getActiveAccountId, getSavedAccounts, replaceSavedAccounts } from '@/auth/AccountStorage';
 import {
+  bytesEqual,
   decryptWithKey,
-  deriveKeyFromPassword,
+  deriveKeyFromVerifier,
   deriveLegacySyncKey,
   deriveSyncKey,
   encryptWithKey,
@@ -352,7 +353,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       }
 
       // 派生并持久化密钥：此后启动自动解锁，无需再输主密码。
-      const key = await deriveKeyFromPassword(pw);
+      // 从 verifier 提取固定盐派生，保证解锁路径能重算出同一密钥。
+      const key = await deriveKeyFromVerifier(pw, verifier);
       await AsyncStorage.setItem(VAULT_KEY, toBase64(key));
       vaultKeyRef.current = key;
       masterPasswordRef.current = pw;
@@ -399,9 +401,13 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       const ok = await verifyMasterPassword(pw, verifier, 210000);
       if (!ok) throw new Error('主密码不正确');
 
-      // 派生密钥并持久化：解锁成功后，后续启动自动解锁。
-      const key = await deriveKeyFromPassword(pw);
-      await AsyncStorage.setItem(VAULT_KEY, toBase64(key));
+      // 解锁密钥：优先复用已持久化密钥（兼容旧版随机盐密钥，保证能解开已落盘/云端密文）；
+      // 缺失时才从 verifier 提取固定盐派生（确定性：同一主密码恒得同一密钥）。
+      let key = vaultKeyRef.current;
+      const persistedKeyB64 = await AsyncStorage.getItem(VAULT_KEY);
+      if (!key && persistedKeyB64) key = fromBase64(persistedKeyB64);
+      const verifierKey = await deriveKeyFromVerifier(pw, verifier);
+      if (!key) key = verifierKey;
       vaultKeyRef.current = key;
       masterPasswordRef.current = pw;
 
@@ -411,9 +417,23 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         try {
           localData = JSON.parse(await decryptWithKey(localCipher, key)) as VaultData;
         } catch {
-          localData = null; // 本地密文损坏，以云端为准
+          // 候选密钥解不开（持久化密钥与数据失配等）：回退到 verifier 确定性密钥。
+          if (!bytesEqual(key, verifierKey)) {
+            try {
+              localData = JSON.parse(await decryptWithKey(localCipher, verifierKey)) as VaultData;
+              key = verifierKey;
+              vaultKeyRef.current = key;
+            } catch {
+              localData = null; // 本地密文损坏，以云端为准
+            }
+          } else {
+            localData = null;
+          }
         }
       }
+
+      // 持久化最终采用的密钥：此后启动自动解锁使用同一密钥。
+      await AsyncStorage.setItem(VAULT_KEY, toBase64(key));
 
       let cloudData: VaultData | null = null;
       let legacyKey: string | null = null;
@@ -513,7 +533,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       if (pw.length < 4) throw new Error('新主密码至少 4 位');
       if (!data) throw new Error('保险库未解锁');
       const newVerifier = await makeVerifier(pw, 210000);
-      const key = await deriveKeyFromPassword(pw);
+      const key = await deriveKeyFromVerifier(pw, newVerifier);
       await AsyncStorage.multiSet([
         [VAULT_KEY_VERIFIER, newVerifier],
         [VAULT_KEY, toBase64(key)],

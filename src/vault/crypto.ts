@@ -253,6 +253,23 @@ export async function verifyMasterPassword(masterPw: string, verifier: string, i
 }
 
 /**
+ * 从 verifier 提取固定盐派生确定性密钥：同一主密码 + 同一 verifier 恒得同一密钥。
+ * 解锁/改密走此派生，避免旧版每次随机盐派生新密钥导致与已落盘密文失配。
+ */
+export async function deriveKeyFromVerifier(masterPw: string, verifier: string, iterations: number = PBKDF2_ITERATIONS): Promise<Uint8Array> {
+  const dot = verifier.indexOf('.');
+  if (dot < 0) throw new Error('verifier 格式不正确');
+  const salt = fromBase64(verifier.slice(0, dot));
+  return deriveKey(masterPw, salt, iterations);
+}
+
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/**
  * 云同步定位标识：由同步身份（账号邮箱）派生，与该账号解耦的独立 256-bit 值。
  * 云端数据按此 key 寻址；换主密码不影响 key（改密只重加密、槽位不变）。
  */
