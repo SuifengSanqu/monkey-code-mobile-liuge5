@@ -3,6 +3,8 @@
  *
  * 安全模型：
  * - 主密码只存内存，派生加密密钥；云端与本地落盘均为 AES-256-GCM 密文。
+ * - 加密密钥由主密码确定性派生（固定盐 PBKDF2）：同一主密码在任何设备上恒得同一密钥，
+ *   因此重装应用 / 新设备用同一主密码即可解开云端数据。
  * - 设置主密码后，派生密钥会持久化到本机（AsyncStorage，base64），启动时自动解锁并拉云同步，
  *   无需再次输入主密码。云端数据槽位 key 由「同步身份（账号邮箱）」派生，与主密码解耦：
  *   同一账号跨设备用相同主密码即可互通；换主密码只重加密、槽位不变，数据不丢。
@@ -16,7 +18,7 @@ import { getActiveAccountId, getSavedAccounts, replaceSavedAccounts } from '@/au
 import {
   bytesEqual,
   decryptWithKey,
-  deriveKeyFromVerifier,
+  deriveVaultKey,
   deriveLegacySyncKey,
   deriveSyncKey,
   encryptWithKey,
@@ -353,8 +355,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       }
 
       // 派生并持久化密钥：此后启动自动解锁，无需再输主密码。
-      // 从 verifier 提取固定盐派生，保证解锁路径能重算出同一密钥。
-      const key = await deriveKeyFromVerifier(pw, verifier);
+      // 用主密码确定性派生（固定盐），保证重装/换设备后同一主密码恒得同一密钥，可解开云端数据。
+      const key = await deriveVaultKey(pw);
       await AsyncStorage.setItem(VAULT_KEY, toBase64(key));
       vaultKeyRef.current = key;
       masterPasswordRef.current = pw;
@@ -402,11 +404,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       if (!ok) throw new Error('主密码不正确');
 
       // 解锁密钥：优先复用已持久化密钥（兼容旧版随机盐密钥，保证能解开已落盘/云端密文）；
-      // 缺失时才从 verifier 提取固定盐派生（确定性：同一主密码恒得同一密钥）。
+      // 缺失时才从主密码确定性派生（固定盐：同一主密码恒得同一密钥，重装后也能解开云端数据）。
       let key = vaultKeyRef.current;
       const persistedKeyB64 = await AsyncStorage.getItem(VAULT_KEY);
       if (!key && persistedKeyB64) key = fromBase64(persistedKeyB64);
-      const verifierKey = await deriveKeyFromVerifier(pw, verifier);
+      const verifierKey = await deriveVaultKey(pw);
       if (!key) key = verifierKey;
       vaultKeyRef.current = key;
       masterPasswordRef.current = pw;
@@ -533,7 +535,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       if (pw.length < 4) throw new Error('新主密码至少 4 位');
       if (!data) throw new Error('保险库未解锁');
       const newVerifier = await makeVerifier(pw, 210000);
-      const key = await deriveKeyFromVerifier(pw, newVerifier);
+      const key = await deriveVaultKey(pw);
       await AsyncStorage.multiSet([
         [VAULT_KEY_VERIFIER, newVerifier],
         [VAULT_KEY, toBase64(key)],

@@ -1,4 +1,4 @@
-import { bytesEqual, decryptString, decryptWithKey, deriveKey, deriveKeyFromVerifier, deriveLegacySyncKey, deriveSyncKey, encryptString, encryptWithKey, makeVerifier, utf8Decode, utf8Encode, verifyMasterPassword } from '@/vault/crypto';
+import { bytesEqual, decryptString, decryptWithKey, deriveKey, deriveKeyFromVerifier, deriveLegacySyncKey, deriveSyncKey, deriveVaultKey, encryptString, encryptWithKey, makeVerifier, utf8Decode, utf8Encode, verifyMasterPassword } from '@/vault/crypto';
 
 const LOW_ITER = 1000;
 
@@ -33,6 +33,27 @@ describe('vault crypto', () => {
     const k1 = await deriveKeyFromVerifier('my-pass', verifier, LOW_ITER);
     const k2 = await deriveKeyFromVerifier('my-pass', verifier, LOW_ITER);
     expect(bytesEqual(k1, k2)).toBe(true);
+  });
+
+  it('deriveVaultKey 跨设备确定性：同一主密码恒得同一密钥，与 verifier 无关', async () => {
+    const v1 = await makeVerifier('my-pass', LOW_ITER);
+    const v2 = await makeVerifier('my-pass', LOW_ITER);
+    const k1 = await deriveVaultKey('my-pass', LOW_ITER);
+    const k2 = await deriveVaultKey('my-pass', LOW_ITER);
+    expect(bytesEqual(k1, k2)).toBe(true);
+    const kFromV1 = await deriveKeyFromVerifier('my-pass', v1, LOW_ITER);
+    const kFromV2 = await deriveKeyFromVerifier('my-pass', v2, LOW_ITER);
+    expect(bytesEqual(kFromV1, kFromV2)).toBe(false);
+    expect(bytesEqual(k1, kFromV1)).toBe(false);
+  });
+
+  it('deriveVaultKey 加密的数据可用同一主密码跨设备解开', async () => {
+    const k1 = await deriveVaultKey('my-pass', LOW_ITER);
+    const k2 = await deriveVaultKey('my-pass', LOW_ITER);
+    const payload = JSON.stringify({ accounts: [{ id: 'a1', email: 'x@y.z', savedAt: 1 }], credentials: [] });
+    const cipher = await encryptWithKey(payload, k1);
+    const plain = await decryptWithKey(cipher, k2);
+    expect(plain).toBe(payload);
   });
 
   it('verifier 派生密钥能解密其加密的数据', async () => {

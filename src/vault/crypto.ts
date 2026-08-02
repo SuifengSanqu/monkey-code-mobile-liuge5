@@ -253,14 +253,23 @@ export async function verifyMasterPassword(masterPw: string, verifier: string, i
 }
 
 /**
- * 从 verifier 提取固定盐派生确定性密钥：同一主密码 + 同一 verifier 恒得同一密钥。
- * 解锁/改密走此派生，避免旧版每次随机盐派生新密钥导致与已落盘密文失配。
+ * 从 verifier 提取盐派生密钥：同一主密码 + 同一 verifier 恒得同一密钥。
+ * 用于旧设备上沿用已落盘 verifier 的兼容路径。
  */
 export async function deriveKeyFromVerifier(masterPw: string, verifier: string, iterations: number = PBKDF2_ITERATIONS): Promise<Uint8Array> {
   const dot = verifier.indexOf('.');
   if (dot < 0) throw new Error('verifier 格式不正确');
   const salt = fromBase64(verifier.slice(0, dot));
   return deriveKey(masterPw, salt, iterations);
+}
+
+/**
+ * 主密码确定性派生密钥：固定公开盐 + PBKDF2，同一主密码在任何设备上恒得同一密钥。
+ * 用于新设置/解锁/改密的加密密钥派生，保证重装应用或换设备后能用同一主密码解开云端数据。
+ * （旧实现用 verifier 随机盐派生密钥，盐只存本机，导致跨设备无法重算出同一密钥。）
+ */
+export async function deriveVaultKey(masterPw: string, iterations: number = PBKDF2_ITERATIONS): Promise<Uint8Array> {
+  return deriveKey(masterPw, utf8Encode('monkeycode-vault-key-v2'), iterations);
 }
 
 export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
