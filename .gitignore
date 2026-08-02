@@ -29,3 +29,6 @@ yarn-error.*
 google-service-account.json
 *.p8
 *.keystore
+
+# Local build artifacts
+build/

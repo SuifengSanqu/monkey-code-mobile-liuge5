@@ -697,17 +697,18 @@ export default function TaskDetailScreen() {
                   <Icons.sparkle size={14} color={t.tx2} sw={2} />
                   <Text style={{ color: t.tx2, fontSize: 12.5, fontWeight: '600' }}>压缩对话</Text>
                 </Pressable>
+                {/* 使用 Token：常用指令，放在第二位（点一下打开 Token 面板） */}
+                <Pressable disabled={!!restartBusy || sending} onPress={onUseToken}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: t.bg4, opacity: (restartBusy || sending) ? 0.5 : 1 }}>
+                  <Icons.key size={14} color={t.tx2} sw={2} />
+                  <Text style={{ color: t.tx2, fontSize: 12.5, fontWeight: '600' }}>使用 Token</Text>
+                </Pressable>
                 {QUICK_PROMPTS.map((p) => (
                   <Pressable key={p.label} disabled={!!restartBusy || sending} onPress={() => handleSend(p.text, false)}
                     style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: t.acGhost, opacity: (restartBusy || sending) ? 0.5 : 1 }}>
                     <Text style={{ color: t.acTx, fontSize: 12.5, fontWeight: '600' }}>{p.label}</Text>
                   </Pressable>
                 ))}
-                <Pressable disabled={!!restartBusy || sending} onPress={onUseToken}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: t.bg4, opacity: (restartBusy || sending) ? 0.5 : 1 }}>
-                  <Icons.key size={14} color={t.tx2} sw={2} />
-                  <Text style={{ color: t.tx2, fontSize: 12.5, fontWeight: '600' }}>使用 Token</Text>
-                </Pressable>
                 {DIRECT_COMMANDS.map((c) => {
                   const tone = cmdTone(c.tone, t);
                   return (
