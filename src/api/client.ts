@@ -305,6 +305,17 @@ export async function getUserStatus(): Promise<UserStatus> {
   return resp.data?.user ?? {};
 }
 
+/**
+ * 更新用户昵称/头像（PUT /api/v1/users，FormData）。字段省略表示不修改。
+ * 头像先经 uploader/presign 上传后，把 access_url 作为 avatar_url 传入。
+ */
+export function updateUserProfile(data: { name?: string; avatar_url?: string }): Promise<ApiEnvelope<{ user?: UserStatus }>> {
+  const formData = new FormData();
+  if (data.name != null && data.name !== '') formData.append('name', data.name);
+  if (data.avatar_url != null && data.avatar_url !== '') formData.append('avatar_url', data.avatar_url);
+  return request('/api/v1/users', { method: 'PUT', formData });
+}
+
 /** 发送邮箱绑定验证邮件。验证链接被点击后，后端才会把邮箱写入用户信息。 */
 export function sendBindEmailVerification(email: string) {
   return request('/api/v1/users/email/bind-request', {

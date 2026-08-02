@@ -3,9 +3,10 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCheckinStatus, getSubscription, getWallet, listInvitations, resolveAssetUrl, sendBindEmailVerification, submitCheckin } from '@/api/client';
+import { getCheckinStatus, getSubscription, getWallet, listInvitations, resolveAssetUrl, sendBindEmailVerification, submitCheckin, updateUserProfile } from '@/api/client';
 import { checkAppUpdate, checkOta, currentOtaId, downloadAndApplyOta, installedAppVersion } from '@/updates/useOtaUpdate';
 import { obtainCaptchaToken } from '@/api/captcha';
+import { pickImages, uploadImage } from '@/api/upload';
 import type { InvitationItem, Subscription, Wallet } from '@/api/types';
 import { useAuth } from '@/auth/AuthContext';
 import { Icons } from '@/components/Icons';
@@ -227,6 +228,86 @@ function BindEmailSheet({
 
 const INVITE_REWARD = 5000;
 
+function EditNameSheet({
+  visible,
+  name,
+  busy,
+  onChangeName,
+  onClose,
+  onSubmit,
+}: {
+  visible: boolean;
+  name: string;
+  busy: boolean;
+  onChangeName: (value: string) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!visible) setFocused(false);
+  }, [visible]);
+
+  const trimmed = name.trim();
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end' }}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={{ backgroundColor: t.bg2, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderColor: t.line2, paddingHorizontal: spacing.pad, paddingBottom: insets.bottom + 16 }}>
+          <View style={{ width: 38, height: 4, borderRadius: 99, backgroundColor: t.line2, alignSelf: 'center', marginTop: 10, marginBottom: 14 }} />
+          <Text style={{ fontSize: 18, fontWeight: '800', color: t.tx }}>修改昵称</Text>
+          <Text style={{ fontSize: 13, color: t.tx2, fontWeight: '600', marginTop: 18, marginBottom: 8 }}>昵称</Text>
+          <TextInput
+            value={name}
+            onChangeText={onChangeName}
+            placeholder="输入昵称"
+            placeholderTextColor={t.tx3}
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!busy}
+            maxLength={40}
+            returnKeyType="done"
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onSubmitEditing={onSubmit}
+            style={{
+              backgroundColor: t.bg3,
+              borderWidth: 1,
+              borderColor: focused ? t.ac : t.line2,
+              borderRadius: 14,
+              paddingHorizontal: 14,
+              paddingVertical: Platform.OS === 'ios' ? 13 : 9,
+              color: t.tx,
+              fontSize: 15,
+            }}
+          />
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+            <Pressable
+              onPress={onClose}
+              disabled={busy}
+              style={({ pressed }) => [{ flex: 1, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg3 }, pressed && { opacity: 0.65 }, busy && { opacity: 0.5 }]}
+            >
+              <Text style={{ color: t.tx2, fontSize: 14.5, fontWeight: '700' }}>取消</Text>
+            </Pressable>
+            <Pressable
+              onPress={onSubmit}
+              disabled={busy || !trimmed}
+              style={({ pressed }) => [{ flex: 1.45, height: 46, borderRadius: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: t.ac }, pressed && { transform: [{ scale: 0.98 }] }, (busy || !trimmed) && { opacity: 0.45 }]}
+            >
+              {busy ? <ActivityIndicator size="small" color={t.acInk} /> : <Icons.check size={16} color={t.acInk} sw={2.2} />}
+              <Text style={{ color: t.acInk, fontSize: 14.5, fontWeight: '800' }}>保存</Text>
+            </Pressable>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
 type PlanKey = 'basic' | 'pro' | 'ultra';
 
 function normalizePlan(plan?: string): PlanKey {
@@ -326,6 +407,10 @@ export default function ProfileScreen() {
   const [bindEmailOpen, setBindEmailOpen] = useState(false);
   const [bindEmail, setBindEmail] = useState('');
   const [bindingEmail, setBindingEmail] = useState(false);
+  const [editNameOpen, setEditNameOpen] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [savingName, setSavingName] = useState(false);
+  const [changingAvatar, setChangingAvatar] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -357,6 +442,51 @@ export default function ProfileScreen() {
     setBindEmailOpen(false);
     setBindEmail('');
   }, [bindingEmail]);
+
+  const openEditName = useCallback(() => {
+    setEditName(user?.name || user?.username || '');
+    setEditNameOpen(true);
+  }, [user]);
+
+  const closeEditName = useCallback(() => {
+    if (savingName) return;
+    setEditNameOpen(false);
+    setEditName('');
+  }, [savingName]);
+
+  const handleSaveName = useCallback(async () => {
+    if (savingName) return;
+    const next = editName.trim();
+    if (!next) { Alert.alert('昵称不能为空', '请输入昵称。'); return; }
+    if (next === (user?.name || user?.username)) { closeEditName(); return; }
+    setSavingName(true);
+    try {
+      await updateUserProfile({ name: next });
+      await refreshUser();
+      setEditNameOpen(false);
+      setEditName('');
+    } catch (e) {
+      Alert.alert('修改失败', e instanceof Error ? e.message : '请稍后重试');
+    } finally {
+      setSavingName(false);
+    }
+  }, [savingName, editName, user, closeEditName, refreshUser]);
+
+  const handleChangeAvatar = useCallback(async () => {
+    if (changingAvatar) return;
+    const picked = await pickImages(1);
+    if (!picked.length) return;
+    setChangingAvatar(true);
+    try {
+      const up = await uploadImage(picked[0]);
+      await updateUserProfile({ avatar_url: up.url });
+      await refreshUser();
+    } catch (e) {
+      Alert.alert('头像更新失败', e instanceof Error ? e.message : '请稍后重试');
+    } finally {
+      setChangingAvatar(false);
+    }
+  }, [changingAvatar, refreshUser]);
 
   const handleBindEmail = useCallback(async () => {
     if (bindingEmail) return;
@@ -463,13 +593,24 @@ export default function ProfileScreen() {
         <View style={{ paddingHorizontal: spacing.pad, paddingTop: 12, gap: spacing.gap }}>
           {/* identity */}
           <Card style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            <View style={[{ width: 60, height: 60, borderRadius: 18, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: avatarUrl && !avatarBroken ? t.ac : t.dark ? t.bg3 : '#fff' }, t.shCard]}>
-              {avatarUrl && !avatarBroken
-                ? <Image source={{ uri: avatarUrl }} onError={() => setAvatarBroken(true)} style={{ width: 60, height: 60, borderRadius: 18 }} />
-                : <MonkeyLogo size={52} />}
-            </View>
+            <Pressable onPress={handleChangeAvatar} disabled={changingAvatar} style={({ pressed }) => [{ position: 'relative' }, pressed && { opacity: 0.8 }]}>
+              <View style={[{ width: 60, height: 60, borderRadius: 18, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: avatarUrl && !avatarBroken ? t.ac : t.dark ? t.bg3 : '#fff' }, t.shCard]}>
+                {avatarUrl && !avatarBroken
+                  ? <Image source={{ uri: avatarUrl }} onError={() => setAvatarBroken(true)} style={{ width: 60, height: 60, borderRadius: 18 }} />
+                  : <MonkeyLogo size={52} />}
+              </View>
+              <View style={{ position: 'absolute', right: -3, bottom: -3, width: 22, height: 22, borderRadius: 99, alignItems: 'center', justifyContent: 'center', backgroundColor: t.ac, borderWidth: 2, borderColor: t.bg2 }}>
+                {changingAvatar ? <ActivityIndicator size={9} color={t.acInk} /> : <Icons.edit size={11} color={t.acInk} sw={2.4} />}
+              </View>
+            </Pressable>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '800', color: t.tx }}>{name}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 18, fontWeight: '800', color: t.tx }}>{name}</Text>
+                <Pressable onPress={openEditName} hitSlop={8} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 99, backgroundColor: t.acGhost }, pressed && { opacity: 0.6 }]}>
+                  <Icons.edit size={12} color={t.acTx} sw={2.1} />
+                  <Text style={{ color: t.acTx, fontSize: 12, fontWeight: '700' }}>编辑</Text>
+                </Pressable>
+              </View>
               <View style={{ marginTop: 7, gap: 5 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 }}>
                   <Icons.mail size={13} color={t.tx3} sw={1.8} />
@@ -636,6 +777,7 @@ export default function ProfileScreen() {
 
       <GlassTop title="我的" collapsed={collapsed} />
       <BindEmailSheet visible={bindEmailOpen} email={bindEmail} busy={bindingEmail} onChangeEmail={setBindEmail} onClose={closeBindEmail} onSubmit={handleBindEmail} />
+      <EditNameSheet visible={editNameOpen} name={editName} busy={savingName} onChangeName={setEditName} onClose={closeEditName} onSubmit={handleSaveName} />
       {toast ? <Toast text={toast} bottom={insets.bottom + 116} /> : null}
     </View>
   );

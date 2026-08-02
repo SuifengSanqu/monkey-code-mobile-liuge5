@@ -4,6 +4,12 @@
  * 密钥只由主密码派生，从不上传；云端与本地落盘的都是密文。
  * 运行时优先 react-native-quick-crypto（JSI 原生，速度快），
  * jest / Node 环境回退 node:crypto，保证两端一致、可测。
+ *
+ * 编码说明：
+ * - v1：明文按 `charCodeAt` 逐字节编码（旧版）。非 ASCII 字符（中文等）会被
+ *   截断成低 8 位，解密后变成乱码。此格式仅用于读取历史数据。
+ * - v2：明文按 UTF-8 编码（新版），支持中文/emoji/任意组合，无损往返。
+ *   新写入的密文一律 v2。
  */
 export const PBKDF2_ITERATIONS = 210000;
 export const SALT_BYTES = 16;
@@ -11,9 +17,11 @@ export const IV_BYTES = 12;
 export const KEY_BYTES = 32;
 const CIPHER = 'aes-256-gcm';
 const DIGEST = 'sha256';
+const FORMAT_V1 = 1;
+const FORMAT_V2 = 2;
 
 export interface EncryptedPayload {
-  v: 1;
+  v: 1 | 2;
   kdf: 'pbkdf2-sha256';
   iter: number;
   salt: string;
@@ -84,6 +92,83 @@ function toBytes(s: string | Uint8Array): Uint8Array {
   return out;
 }
 
+// ── UTF-8 编解码（纯 JS，不依赖 TextEncoder/TextDecoder，Hermes 兼容）───────
+// v2 起明文按 UTF-8 编码，中文/emoji 等非 ASCII 字符无损往返。
+
+export function utf8Encode(s: string): Uint8Array {
+  const bytes: number[] = [];
+  for (let i = 0; i < s.length; i += 1) {
+    let cp = s.charCodeAt(i);
+    // 处理代理对（emoji 等超出 BMP 的字符）
+    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
+        i += 1;
+      }
+    }
+    if (cp < 0x80) {
+      bytes.push(cp);
+    } else if (cp < 0x800) {
+      bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+export function utf8Decode(bytes: Uint8Array): string {
+  let out = '';
+  let i = 0;
+  while (i < bytes.length) {
+    const b0 = bytes[i];
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0);
+      i += 1;
+    } else if (b0 >= 0xc2 && b0 <= 0xdf && i + 1 < bytes.length) {
+      out += String.fromCharCode(((b0 & 0x1f) << 6) | (bytes[i + 1] & 0x3f));
+      i += 2;
+    } else if (b0 >= 0xe0 && b0 <= 0xef && i + 2 < bytes.length) {
+      out += String.fromCharCode(((b0 & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f));
+      i += 3;
+    } else if (b0 >= 0xf0 && b0 <= 0xf4 && i + 3 < bytes.length) {
+      const cp = ((b0 & 0x07) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f);
+      const c = cp - 0x10000;
+      out += String.fromCharCode(0xd800 + (c >> 10), 0xdc00 + (c & 0x3ff));
+      i += 4;
+    } else {
+      // 非法字节：跳过（对应 v1 或损坏数据的兜底）
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/** v1 旧格式的明文编码（charCodeAt 逐字节，非 ASCII 会被截断）。仅用于读取历史密文。 */
+function v1Encode(s: string): Uint8Array {
+  return toBytes(s);
+}
+
+/** v1 旧格式的明文解码（与 v1Encode 对称）。 */
+function v1Decode(bytes: Uint8Array): string {
+  let out = '';
+  for (const b of bytes) out += String.fromCharCode(b);
+  return out;
+}
+
+/** 按密文版本编码明文。 */
+function encodePlain(plaintext: string, v: 1 | 2): Uint8Array {
+  return v >= 2 ? utf8Encode(plaintext) : v1Encode(plaintext);
+}
+
+/** 按密文版本解码明文。 */
+function decodePlain(bytes: Uint8Array, v: 1 | 2): string {
+  return v >= 2 ? utf8Decode(bytes) : v1Decode(bytes);
+}
+
 // ── Base64（纯 JS，不依赖 global Buffer）────────────────────────────────────
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -128,6 +213,15 @@ export async function deriveKey(masterPw: string, salt: Uint8Array, iterations: 
   const c = loadBackend();
   const key = c.pbkdf2Sync(toBytes(masterPw), salt, iterations, KEY_BYTES, DIGEST);
   return key instanceof Uint8Array ? key : new Uint8Array(key);
+}
+
+/**
+ * 从主密码派生持久化密钥（随机盐 + 默认迭代次数）。
+ * 派生密钥存于本机，用于启动免解锁自动解密；主密码本身不落盘。
+ */
+export async function deriveKeyFromPassword(masterPw: string, iterations: number = PBKDF2_ITERATIONS): Promise<Uint8Array> {
+  const salt = randomBytes(SALT_BYTES);
+  return deriveKey(masterPw, salt, iterations);
 }
 
 /** 主密码校验器：只存 HMAC(key, 固定域)，解锁时重算比对，全程单向。 */
@@ -184,21 +278,32 @@ export async function deriveLegacySyncKey(masterPw: string): Promise<string> {
   return `v1_${b64}`;
 }
 
-/** 加密 JSON 字符串 → 可落盘/上云的密文字符串。 */
+/** 加密 JSON 字符串 → 可落盘/上云的密文字符串（v2，UTF-8）。 */
 export async function encryptString(plaintext: string, masterPw: string, iterations: number = PBKDF2_ITERATIONS): Promise<string> {
-  const c = loadBackend();
   const salt = randomBytes(SALT_BYTES);
-  const iv = randomBytes(IV_BYTES);
   const key = await deriveKey(masterPw, salt, iterations);
+  return encryptWithKey(plaintext, key, salt, iterations, FORMAT_V2);
+}
+
+/** 用已派生的密钥直接加密（用于持久化派生密钥后的免解锁路径）。 */
+export async function encryptWithKey(
+  plaintext: string,
+  key: Uint8Array,
+  salt: Uint8Array = randomBytes(SALT_BYTES),
+  iterations: number = PBKDF2_ITERATIONS,
+  v: 1 | 2 = FORMAT_V2,
+): Promise<string> {
+  const c = loadBackend();
+  const iv = randomBytes(IV_BYTES);
   const cipher = c.createCipheriv(CIPHER, key, iv);
-  const pt = toBytes(plaintext);
+  const pt = encodePlain(plaintext, v);
   const parts: Uint8Array[] = [];
   if (pt.length) parts.push(cipher.update(pt));
   parts.push(cipher.final());
   const tag = cipher.getAuthTag();
   const ct = concat(parts);
   const payload: EncryptedPayload = {
-    v: 1,
+    v,
     kdf: 'pbkdf2-sha256',
     iter: iterations,
     salt: toBase64(salt),
@@ -211,19 +316,17 @@ export async function encryptString(plaintext: string, masterPw: string, iterati
 
 /** 解密密文字符串 → JSON 字符串。密码错误 / 密文被篡改都会抛错。 */
 export async function decryptString(cipherText: string, masterPw: string): Promise<string> {
-  const c = loadBackend();
-  let payload: EncryptedPayload;
-  try {
-    payload = JSON.parse(cipherText) as EncryptedPayload;
-  } catch {
-    throw new Error('保险库数据损坏');
-  }
-  if (!payload || payload.v !== 1 || !payload.salt || !payload.iv || !payload.ct || !payload.tag) {
-    throw new Error('保险库数据格式不正确');
-  }
+  const { payload } = parsePayload(cipherText);
   const salt = fromBase64(payload.salt);
-  const iv = fromBase64(payload.iv);
   const key = await deriveKey(masterPw, salt, payload.iter || PBKDF2_ITERATIONS);
+  return decryptWithKey(cipherText, key);
+}
+
+/** 用已派生的密钥直接解密（v1 按旧 charCodeAt 解码，v2 按 UTF-8 解码）。 */
+export async function decryptWithKey(cipherText: string, key: Uint8Array): Promise<string> {
+  const c = loadBackend();
+  const { payload } = parsePayload(cipherText);
+  const iv = fromBase64(payload.iv);
   const decipher = c.createDecipheriv(CIPHER, key, iv);
   decipher.setAuthTag(fromBase64(payload.tag));
   const ct = fromBase64(payload.ct);
@@ -231,9 +334,20 @@ export async function decryptString(cipherText: string, masterPw: string): Promi
   if (ct.length) parts.push(decipher.update(ct));
   parts.push(decipher.final());
   const plain = concat(parts);
-  let out = '';
-  for (const b of plain) out += String.fromCharCode(b);
-  return out;
+  return decodePlain(plain, payload.v || FORMAT_V1);
+}
+
+function parsePayload(cipherText: string): { payload: EncryptedPayload } {
+  let payload: EncryptedPayload;
+  try {
+    payload = JSON.parse(cipherText) as EncryptedPayload;
+  } catch {
+    throw new Error('保险库数据损坏');
+  }
+  if (!payload || (payload.v !== 1 && payload.v !== 2) || !payload.salt || !payload.iv || !payload.ct || !payload.tag) {
+    throw new Error('保险库数据格式不正确');
+  }
+  return { payload };
 }
 
 function concat(parts: Uint8Array[]): Uint8Array {

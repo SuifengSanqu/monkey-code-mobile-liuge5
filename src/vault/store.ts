@@ -31,6 +31,7 @@ export interface SyncConfig {
 export const VAULT_KEY_SETUP = 'mc.vault.setup';
 export const VAULT_KEY_VERIFIER = 'mc.vault.verifier';
 export const VAULT_KEY_DATA = 'mc.vault.data';
+export const VAULT_KEY = 'mc.vault.key'; // 派生的 AES 密钥（base64），持久化后启动可免解锁自动同步
 export const SYNC_KEY_URL = 'mc.sync.url';
 export const SYNC_KEY_TOKEN = 'mc.sync.token';
 export const SYNC_KEY_ACCOUNT = 'mc.sync.account';

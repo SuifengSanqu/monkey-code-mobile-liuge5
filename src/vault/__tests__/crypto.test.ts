@@ -1,4 +1,4 @@
-import { decryptString, deriveLegacySyncKey, deriveSyncKey, encryptString, makeVerifier, verifyMasterPassword } from '@/vault/crypto';
+import { decryptString, decryptWithKey, deriveKey, deriveLegacySyncKey, deriveSyncKey, encryptString, encryptWithKey, makeVerifier, utf8Decode, utf8Encode, verifyMasterPassword } from '@/vault/crypto';
 
 const LOW_ITER = 1000;
 
@@ -42,5 +42,41 @@ describe('vault crypto', () => {
     expect(accKey).toMatch(/^acc_v1_/);
     expect(legacy).toMatch(/^v1_/);
     expect(accKey).not.toBe(legacy);
+  });
+
+  it('UTF-8 编码对中文/数字/emoji 无损往返', () => {
+    const samples = ['张三', 'abc123', 'Monkey123', '中文abc123', '😀🚀', 'Alice_王小明_42'];
+    for (const s of samples) {
+      const bytes = utf8Encode(s);
+      expect(utf8Decode(bytes)).toBe(s);
+    }
+  });
+
+  it('v2 加密后中文用户名往返一致（旧版会乱码）', async () => {
+    const payload = JSON.stringify({ accounts: [{ id: 'a1', loginMethod: 'password', email: 'x@y.z', name: '张三abc123😀', savedAt: 1 }], credentials: [] });
+    const cipher = await encryptString(payload, 'master-pw-123', LOW_ITER);
+    expect(cipher).toContain('"v":2');
+    const plain = await decryptString(cipher, 'master-pw-123');
+    expect(plain).toBe(payload);
+  });
+
+  it('v1 密文（旧 charCodeAt 编码）仍可被读取', async () => {
+    // 模拟旧版 v1 加密：ASCII 内容走 charCodeAt 与 UTF-8 完全一致
+    const asciiPayload = JSON.stringify({ accounts: [{ id: 'a1', email: 'x@y.z', name: 'abc123', savedAt: 1 }], credentials: [] });
+    const salt = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    const key = await deriveKey('master-pw-123', salt, LOW_ITER);
+    const v1Cipher = await encryptWithKey(asciiPayload, key, salt, LOW_ITER, 1);
+    expect(v1Cipher).toContain('"v":1');
+    const plain = await decryptWithKey(v1Cipher, key);
+    expect(plain).toBe(asciiPayload);
+  });
+
+  it('持久化密钥可直接加解密（免主密码路径）', async () => {
+    const salt = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    const key = await deriveKey('master-pw-123', salt, LOW_ITER);
+    const payload = '你好 world 🎉 中文测试';
+    const cipher = await encryptWithKey(payload, key);
+    const plain = await decryptWithKey(cipher, key);
+    expect(plain).toBe(payload);
   });
 });

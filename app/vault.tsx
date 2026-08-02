@@ -171,6 +171,19 @@ export default function VaultScreen() {
     }
   }, [busyPanel, vault]);
 
+  const onSave = useCallback(async () => {
+    if (busyPanel) return;
+    setBusyPanel(true);
+    try {
+      await vault.saveAndSync();
+      Alert.alert('已保存', '配置已保存，并已从云端同步最新数据。');
+    } catch (e) {
+      Alert.alert('保存失败', e instanceof Error ? e.message : '请稍后重试');
+    } finally {
+      setBusyPanel(false);
+    }
+  }, [busyPanel, vault]);
+
   const onReset = useCallback(() => {
     Alert.alert('重置保险库', '将清空本机加密数据并删除云端同步数据。账号会保留在本地登录状态中，但平台 Token 将全部丢失，且无法恢复。确定继续吗？', [
       { text: '取消', style: 'cancel' },
@@ -183,10 +196,10 @@ export default function VaultScreen() {
   }, [vault]);
 
   const statusLine = vault.status === 'unset'
-    ? '设置主密码后，账号与平台 Token 将加密保存；云同步数据按登录账号关联'
+    ? '首次使用请设置一个主密码；重装应用或更换设备时，请填写原主密码即可从云端恢复账号与 Token'
     : vault.status === 'locked'
-      ? '保险库已开启，输入主密码解锁'
-      : '保险库已解锁';
+      ? '保险库已开启，需输入主密码以启用自动同步（仅此一次）'
+      : '保险库已解锁，启动后自动从云端同步';
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
@@ -199,9 +212,9 @@ export default function VaultScreen() {
 
           {vault.status === 'unset' ? (
             <>
-              <SectionCard title="设置主密码" icon="lock" t={t}>
+              <SectionCard title="主密码" icon="lock" t={t}>
                 <Label text="主密码" t={t} top={10} />
-                <TextInput value={pw} onChangeText={setPw} placeholder="至少 4 位，请牢记" placeholderTextColor={t.tx3}
+                <TextInput value={pw} onChangeText={setPw} placeholder="首次设置或重装恢复时填写原主密码" placeholderTextColor={t.tx3}
                   secureTextEntry autoCapitalize="none" autoCorrect={false} style={fieldStyle(focused, 'pw', t)} {...focusProps('pw')} />
                 <Label text="确认主密码" t={t} />
                 <TextInput value={pw2} onChangeText={setPw2} placeholder="再次输入主密码" placeholderTextColor={t.tx3}
@@ -219,7 +232,7 @@ export default function VaultScreen() {
                   <Label text="同步邮箱（云端数据按它关联）" t={t} />
                   <TextInput value={syncAccountInput} onChangeText={setSyncAccountInput} placeholder={primaryEmail ? `留空则用登录账号 ${primaryEmail}` : '你的登录邮箱'} placeholderTextColor={t.tx3}
                     autoCapitalize="none" autoCorrect={false} keyboardType="email-address" style={fieldStyle(focused, 'syncAccount', t)} {...focusProps('syncAccount')} />
-                  <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 10 }}>地址、Token、邮箱需一起填写。同一主密码下，设备上登录过任一账号即可跨设备 / 重装恢复账号与 Token；不配置则仅本地加密保存。</Text>
+                  <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 10 }}>首次使用：新设主密码并同步后，此后添加的账号会加密自动上传。重装应用 / 新设备：输入同一个主密码 + 地址 + Token + 邮箱，即可自动拉取云端全部数据，无需重新录入。</Text>
                 </SectionCard>
               </View>
 
@@ -229,14 +242,14 @@ export default function VaultScreen() {
             </>
           ) : vault.status === 'locked' ? (
             <>
-              <SectionCard title="解锁保险库" icon="lock" t={t}>
+              <SectionCard title="启用自动同步" icon="lock" t={t}>
                 <Label text="主密码" t={t} top={10} />
                 <TextInput value={unlockPw} onChangeText={setUnlockPw} placeholder="输入主密码" placeholderTextColor={t.tx3}
                   secureTextEntry autoCapitalize="none" autoCorrect={false} style={fieldStyle(focused, 'unlock', t)} {...focusProps('unlock')} />
-                <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 12 }}>解锁时会从云端拉取本机所有已登录账号对应的加密数据并解密合并。</Text>
+                <Text style={{ color: t.tx3, fontSize: 11.5, marginTop: 7, marginBottom: 12 }}>输入主密码后即启用自动同步，之后重启应用无需再解锁。会从云端拉取本机所有已登录账号对应的加密数据并解密合并。</Text>
               </SectionCard>
               <View style={{ marginTop: 18 }}>
-                <PrimaryButton block label={busyUnlock ? '解锁中…' : '解锁'} icon={busyUnlock ? undefined : 'check'} disabled={busyUnlock} onPress={onUnlock} />
+                <PrimaryButton block label={busyUnlock ? '启用中…' : '启用自动同步'} icon={busyUnlock ? undefined : 'check'} disabled={busyUnlock} onPress={onUnlock} />
               </View>
               <Pressable onPress={onReset} style={({ pressed }) => [{ alignItems: 'center', paddingVertical: 14, marginTop: 6 }, pressed && { opacity: 0.6 }]}>
                 <Text style={{ color: t.tx3, fontSize: 13 }}>忘记主密码，重置保险库</Text>
@@ -294,8 +307,8 @@ export default function VaultScreen() {
               </View>
 
               <View style={{ marginTop: 16, flexDirection: 'row', gap: 10 }}>
-                <Pressable onPress={vault.lockVault} style={{ flex: 1, alignItems: 'center', paddingVertical: 13, borderRadius: 16, backgroundColor: t.bg2, ...t.shCard }}>
-                  <Text style={{ color: t.tx, fontSize: 14.5, fontWeight: '600' }}>锁定</Text>
+                <Pressable onPress={onSave} disabled={busyPanel} style={{ flex: 1, alignItems: 'center', paddingVertical: 13, borderRadius: 16, backgroundColor: t.bg2, ...t.shCard }}>
+                  <Text style={{ color: t.tx, fontSize: 14.5, fontWeight: '600' }}>{busyPanel ? '保存中…' : '保存'}</Text>
                 </Pressable>
                 <Pressable onPress={onReset} style={{ flex: 1, alignItems: 'center', paddingVertical: 13, borderRadius: 16, backgroundColor: t.bg2, ...t.shCard }}>
                   <Text style={{ color: t.red, fontSize: 14.5, fontWeight: '600' }}>重置保险库</Text>
