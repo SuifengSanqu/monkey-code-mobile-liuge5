@@ -381,7 +381,7 @@ export function FilesPanel({ visible, onClose, control, initialChanges, vmId }: 
           setUploadingFile((current) => (current ? { ...current, bytes, total: total ?? current.total } : current));
         },
       });
-      if (controller.signal.aborted || uploadOperationRef.current !== operation) return;
+      // 请求正常返回即视为上传成功：即使取消动作晚于请求完成（文件已在服务端），仍按成功提示并刷新目录。
 
       // 先乐观更新当前目录，让控制通道临时断线时也不会把成功上传显示成空目录；再后台校准。
       if (pathRef.current === targetDir) {

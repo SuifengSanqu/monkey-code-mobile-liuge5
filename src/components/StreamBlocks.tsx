@@ -405,7 +405,7 @@ function StreamBlockBase({ message, canAnswer, answerSubmitState, isStreaming, o
 
 // 按内容比较：流式更新时消息数组会整体重建，只有真正变化的消息（通常是最后一条）才重渲染，
 // 其余 Markdown 块不再反复解析/测量 —— 避免列表中间空白与高度跳动。
-type MsgCmp = { id?: string; kind?: string; text?: string; title?: string; status?: string; questions?: unknown };
+type MsgCmp = { id?: string; kind?: string; text?: string; title?: string; status?: string; toolKind?: string; rawInput?: unknown; rawOutput?: unknown; questions?: unknown };
 export const StreamBlock = React.memo(StreamBlockBase, (a, b) => {
   const m = a.message as MsgCmp;
   const n = b.message as MsgCmp;
@@ -418,6 +418,9 @@ export const StreamBlock = React.memo(StreamBlockBase, (a, b) => {
     m.text === n.text &&
     m.title === n.title &&
     m.status === n.status &&
+    m.toolKind === n.toolKind &&
+    m.rawInput === n.rawInput &&
+    m.rawOutput === n.rawOutput &&
     m.questions === n.questions
   );
 });
