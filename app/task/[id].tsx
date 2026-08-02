@@ -47,7 +47,6 @@ const QUICK_PROMPTS: { label: string; text: string }[] = [
 ];
 // 收进「⋯ 更多」里的低频/有破坏性的指令，避免误触
 const MORE_COMMANDS: Cmd[] = [
-  { key: 'compact', label: '压缩对话', tone: 'neutral', icon: 'sparkle', desc: '压缩上下文，释放 token 空间' },
   { key: 'restart', label: '重启 Agent', tone: 'amber', icon: 'refresh', desc: '重启 Agent 并保留当前上下文' },
   { key: 'reset', label: '重置对话', tone: 'red', icon: 'trash', desc: '清空上下文并重启 Agent' },
 ];
@@ -692,6 +691,12 @@ export default function TaskDetailScreen() {
           ) : (
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 9 }}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ gap: 7, paddingRight: 8, alignItems: 'center' }}>
+                {/* 压缩对话：常用指令，从「更多」移到第一位（点一下直接发 /compact） */}
+                <Pressable disabled={!!restartBusy || sending} onPress={() => onCmd('compact')}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: t.bg4, opacity: (restartBusy || sending) ? 0.5 : 1 }}>
+                  <Icons.sparkle size={14} color={t.tx2} sw={2} />
+                  <Text style={{ color: t.tx2, fontSize: 12.5, fontWeight: '600' }}>压缩对话</Text>
+                </Pressable>
                 {QUICK_PROMPTS.map((p) => (
                   <Pressable key={p.label} disabled={!!restartBusy || sending} onPress={() => handleSend(p.text, false)}
                     style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: t.acGhost, opacity: (restartBusy || sending) ? 0.5 : 1 }}>
