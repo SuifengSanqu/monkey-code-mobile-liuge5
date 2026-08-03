@@ -40,6 +40,7 @@ import {
   getSavedAccounts,
   removeAccount,
   saveAccount,
+  setActiveAccountId as setStoredActiveAccountId,
   updateAccountMeta,
   type SavedAccount,
 } from './AccountStorage';
@@ -410,6 +411,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await updateAccountMeta(account.id, u.name || u.username || account.email, u.avatar_url || u.avatar);
       }
       setActiveAccountId(account.id);
+      // 持久化当前账号 id：loadSavedAccounts 会从 AsyncStorage 读 activeAccountId 并覆盖
+      // state，若不先写入，切换后 activeAccountId 会被还原成旧账号，导致退出/切走时
+      // persistCurrentUsage 把额度与签到记录记到旧账号名下。
+      await setStoredActiveAccountId(account.id);
       await loadSavedAccounts();
     },
     [authenticated, loadSavedAccounts],
