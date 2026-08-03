@@ -10,6 +10,7 @@ import { pickImages, uploadImage } from '@/api/upload';
 import type { InvitationItem, Subscription, Wallet } from '@/api/types';
 import { useAuth } from '@/auth/AuthContext';
 import { refreshAccountStatuses, type AccountStatus } from '@/auth/accountStatus';
+import { clearAccountUsage, getAccountUsages, saveAccountUsage, todayKey, type AccountUsage } from '@/auth/accountUsage';
 import { Icons } from '@/components/Icons';
 import { BigTitle, Card, GlassTop, MonkeyLogo, Pill, Row, Toast } from '@/components/ui';
 import { ACCENTS, ACCENT_KEYS, spacing, useTheme, useThemePrefs, type Theme, type ThemeMode } from '@/theme';
@@ -352,17 +353,29 @@ function QuotaBar({ name, total, remaining, t }: { name: string; total: number; 
 
 const CHECKIN_REWARD = 100;
 
-function accountStatusText(s: AccountStatus | undefined): string | null {
-  if (!s) return null;
-  if (s.status === 'skipped') return '无密码凭据，无法自动查询';
-  if (s.status === 'error') return '查询失败';
-  const credits = Math.floor((s.wallet?.balance ?? 0) / 1000).toLocaleString('zh-CN');
-  const limit = Math.max(s.wallet?.daily_token_limit ?? 0, 0);
-  const remaining = limit > 0 ? Math.min(s.wallet?.daily_token_balance ?? 0, limit) : (s.wallet?.daily_token_balance ?? 0);
+function usageLine(wallet?: { balance?: number; daily_token_balance?: number; daily_token_limit?: number } | null, checkedIn?: boolean): string {
+  const credits = Math.floor((wallet?.balance ?? 0) / 1000).toLocaleString('zh-CN');
+  const limit = Math.max(wallet?.daily_token_limit ?? 0, 0);
+  const remaining = limit > 0 ? Math.min(wallet?.daily_token_balance ?? 0, limit) : (wallet?.daily_token_balance ?? 0);
   const parts = [`积分 ${credits}`];
   if (limit > 0) parts.push(`免费 ${remaining}/${limit}`);
-  parts.push(s.checkedIn ? '今日已签到' : '今日未签到');
+  if (checkedIn !== undefined) parts.push(checkedIn ? '今日已签到' : '今日未签到');
   return parts.join(' · ');
+}
+
+/** 账号列表额度行：优先手动刷新结果，其次当日本地记录，均无则返回 null（显示"今日未使用"）。 */
+function accountStatusLine(
+  acc: { id: string },
+  live: AccountStatus | undefined,
+  usage: AccountUsage | undefined,
+): string | null {
+  if (live) {
+    if (live.status === 'skipped') return '无密码凭据，无法自动查询';
+    if (live.status === 'error') return '查询失败';
+    return usageLine(live.wallet, live.checkedIn);
+  }
+  if (usage && usage.date === todayKey()) return usageLine(usage.wallet, usage.checkedIn);
+  return null;
 }
 
 function CheckinButton({ checkedIn, busy, onPress, t }: { checkedIn: boolean | null; busy: boolean; onPress: () => void; t: Theme }) {
@@ -420,6 +433,7 @@ export default function ProfileScreen() {
   const [checkingIn, setCheckingIn] = useState(false);
   const [accStatuses, setAccStatuses] = useState<Record<string, AccountStatus>>({});
   const [accRefreshing, setAccRefreshing] = useState(false);
+  const [accUsage, setAccUsage] = useState<Record<string, AccountUsage>>({});
   const [bindEmailOpen, setBindEmailOpen] = useState(false);
   const [bindEmail, setBindEmail] = useState('');
   const [bindingEmail, setBindingEmail] = useState(false);
@@ -439,6 +453,7 @@ export default function ProfileScreen() {
         setCheckedIn(c.status === 'fulfilled' ? c.value : null);
         setLoadingWallet(false);
       });
+      getAccountUsages().then((u) => { if (active) setAccUsage(u); }).catch(() => undefined);
       return () => { active = false; };
     }, [refreshUser]),
   );
@@ -543,12 +558,28 @@ export default function ProfileScreen() {
 
   // 批量刷新所有已保存账号的剩余额度与签到状态（逐个静默登录查询后恢复当前账号）。
   // 仅手动触发，避免频繁切换登录触发平台风控。
+  // 记录当前账号当天的额度/签到到本地（退出/切换账号时调用，供账号列表展示）。
+  const persistCurrentUsage = useCallback(async () => {
+    if (!activeAccountId) return;
+    await saveAccountUsage(activeAccountId, {
+      wallet: wallet ?? undefined,
+      checkedIn: checkedIn ?? undefined,
+    });
+  }, [activeAccountId, wallet, checkedIn]);
+
   const refreshAllAccounts = useCallback(async () => {
     if (accRefreshing || savedAccounts.length === 0) return;
     setAccRefreshing(true);
     try {
       const results = await refreshAccountStatuses(savedAccounts, activeAccountId, baseUrl);
       setAccStatuses(results);
+      // 手动刷新拿到真实值，同时写进本地当日记录，之后不刷新也展示同一份数据
+      for (const [id, s] of Object.entries(results)) {
+        if (s.status === 'ok') {
+          await saveAccountUsage(id, { wallet: s.wallet ?? undefined, checkedIn: s.checkedIn });
+        }
+      }
+      getAccountUsages().then((u) => setAccUsage(u)).catch(() => undefined);
     } catch {
       setAccStatuses({});
       Alert.alert('刷新失败', '未能获取账号额度，请检查网络后重试。');
@@ -564,7 +595,7 @@ export default function ProfileScreen() {
     Alert.alert('退出登录', '确定要退出当前账号吗？', [
       { text: '取消', style: 'cancel' },
       // 退出后导航交给根布局鉴权守卫（authenticated 变 false 自动回登录页），避免二次跳转/卸载后 setState
-      { text: '退出', style: 'destructive', onPress: async () => { setBusy(true); await logout(); } },
+      { text: '退出', style: 'destructive', onPress: async () => { setBusy(true); await persistCurrentUsage(); await logout(); } },
     ]);
   };
 
@@ -738,6 +769,8 @@ export default function ProfileScreen() {
                           onPress: async () => {
                             setBusy(true);
                             try {
+                              // 切走前记录当前账号当日额度/签到
+                              await persistCurrentUsage();
                               await switchAccount(acc);
                             } catch (e) {
                               Alert.alert('切换失败', e instanceof Error ? e.message : '自动登录失败，请手动登录');
@@ -771,11 +804,14 @@ export default function ProfileScreen() {
                       <Text numberOfLines={1} style={{ fontSize: 11, color: t.tx3, marginTop: 1 }}>
                         {acc.loginMethod === 'password' ? '邮箱登录' : acc.loginMethod === 'phone' ? '手机登录' : '第三方登录'}
                       </Text>
-                      {accountStatusText(accStatuses[acc.id]) ? (
-                        <Text numberOfLines={1} style={{ fontSize: 11, color: t.tx2, marginTop: 1, fontFamily: 'monospace' }}>
-                          {accountStatusText(accStatuses[acc.id])}
-                        </Text>
-                      ) : null}
+                      {(() => {
+                        const line = accountStatusLine(acc, accStatuses[acc.id], accUsage[acc.id]);
+                        return line ? (
+                          <Text numberOfLines={1} style={{ fontSize: 11, color: t.tx2, marginTop: 1, fontFamily: 'monospace' }}>{line}</Text>
+                        ) : (
+                          <Text numberOfLines={1} style={{ fontSize: 11, color: t.tx3, marginTop: 1 }}>今日未使用</Text>
+                        );
+                      })()}
                     </View>
                   </View>
                   <Pressable
@@ -784,7 +820,7 @@ export default function ProfileScreen() {
                         { text: '取消', style: 'cancel' },
                         {
                           text: '移除', style: 'destructive',
-                          onPress: () => removeSavedAccount(acc.id),
+                          onPress: () => { void clearAccountUsage(acc.id); removeSavedAccount(acc.id); },
                         },
                       ]);
                     }}
