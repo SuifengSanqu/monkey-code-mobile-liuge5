@@ -4,9 +4,10 @@
  *  - 开发模式 / 未启用 updates 时全部空操作（__DEV__ 下 expo-updates 关闭）。
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
+import { GITHUB_RELEASE_REPO } from '@/config';
 
 export type OtaResult = 'updated' | 'none' | 'disabled' | 'error';
 
@@ -72,22 +73,23 @@ function isHttpUrl(value: string): boolean {
 /**
  * 检查是否有更新的「原生版本」（新安装包）。比 OTA 优先：原生改动 OTA 推不动，
  * 必须引导用户去装新包。返回 null 表示原生已是最新（此时再去查 OTA）。
- * 版本比较按 app.json 的可比较格式（如日期 260606）做字符串比较。
- *
- * 用 path 而非 query：`<updatesServer>/app-version/<platform>.json` —— 这样可以直接
- * 作为静态文件托管在 OSS/CDN 上（每个平台一个 JSON，内容为 { version, url }）。
- * 生产 updatesServer 指向发布静态目录，如 https://release.monkeycode-ai.com/public/mobile。
+ * 版本号取自 GitHub Release 的 tag（如 v260608 → 260608），下载地址取该 Release 的 APK 资产。
  */
 export async function checkAppUpdate(): Promise<AppUpdate> {
-  const base = (Constants.expoConfig?.extra as { updatesServer?: string } | undefined)?.updatesServer?.replace(/\/$/, '');
   const installed = installedAppVersion();
-  if (!base || !installed) return null;
+  if (!installed) return null;
   try {
-    const res = await fetch(`${base}/app-version/${Platform.OS}.json?_=${Date.now()}`, { cache: 'no-store' });
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_RELEASE_REPO}/releases/latest`, { cache: 'no-store' });
     if (!res.ok) return null;
-    const j = (await res.json()) as { version?: unknown; url?: unknown };
-    const version = typeof j?.version === 'string' ? j.version.trim() : '';
-    const url = typeof j?.url === 'string' ? j.url.trim() : '';
+    const j = (await res.json()) as {
+      tag_name?: unknown;
+      assets?: { name?: unknown; browser_download_url?: unknown }[];
+    };
+    const version = typeof j?.tag_name === 'string' ? j.tag_name.trim().replace(/^v/i, '') : '';
+    const apk = (j?.assets ?? []).find(
+      (a) => typeof a?.name === 'string' && /\.apk$/i.test(a.name) && typeof a?.browser_download_url === 'string',
+    );
+    const url = typeof apk?.browser_download_url === 'string' ? apk.browser_download_url.trim() : '';
     if (!APP_VERSION_RE.test(version) || !isHttpUrl(url)) return null;
     if (version > installed) {
       return { version, url };

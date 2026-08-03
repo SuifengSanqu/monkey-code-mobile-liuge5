@@ -9,6 +9,7 @@ import { obtainCaptchaToken } from '@/api/captcha';
 import { pickImages, uploadImage } from '@/api/upload';
 import type { InvitationItem, Subscription, Wallet } from '@/api/types';
 import { useAuth } from '@/auth/AuthContext';
+import { refreshAccountStatuses, type AccountStatus } from '@/auth/accountStatus';
 import { Icons } from '@/components/Icons';
 import { BigTitle, Card, GlassTop, MonkeyLogo, Pill, Row, Toast } from '@/components/ui';
 import { ACCENTS, ACCENT_KEYS, spacing, useTheme, useThemePrefs, type Theme, type ThemeMode } from '@/theme';
@@ -351,6 +352,19 @@ function QuotaBar({ name, total, remaining, t }: { name: string; total: number; 
 
 const CHECKIN_REWARD = 100;
 
+function accountStatusText(s: AccountStatus | undefined): string | null {
+  if (!s) return null;
+  if (s.status === 'skipped') return '无密码凭据，无法自动查询';
+  if (s.status === 'error') return '查询失败';
+  const credits = Math.floor((s.wallet?.balance ?? 0) / 1000).toLocaleString('zh-CN');
+  const limit = Math.max(s.wallet?.daily_token_limit ?? 0, 0);
+  const remaining = limit > 0 ? Math.min(s.wallet?.daily_token_balance ?? 0, limit) : (s.wallet?.daily_token_balance ?? 0);
+  const parts = [`积分 ${credits}`];
+  if (limit > 0) parts.push(`免费 ${remaining}/${limit}`);
+  parts.push(s.checkedIn ? '今日已签到' : '今日未签到');
+  return parts.join(' · ');
+}
+
 function CheckinButton({ checkedIn, busy, onPress, t }: { checkedIn: boolean | null; busy: boolean; onPress: () => void; t: Theme }) {
   // 未知（加载中）：占位
   if (checkedIn === null) {
@@ -392,7 +406,7 @@ export default function ProfileScreen() {
   const t = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, baseUrl, logout, deleteAccount, appleSession, refreshUser, savedAccounts, switchAccount, removeSavedAccount } = useAuth();
+  const { user, baseUrl, logout, deleteAccount, appleSession, refreshUser, savedAccounts, activeAccountId, switchAccount, removeSavedAccount } = useAuth();
   const [busy, setBusy] = useState(false);
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
@@ -404,6 +418,8 @@ export default function ProfileScreen() {
   const [avatarBroken, setAvatarBroken] = useState(false);
   const [checkedIn, setCheckedIn] = useState<boolean | null>(null);
   const [checkingIn, setCheckingIn] = useState(false);
+  const [accStatuses, setAccStatuses] = useState<Record<string, AccountStatus>>({});
+  const [accRefreshing, setAccRefreshing] = useState(false);
   const [bindEmailOpen, setBindEmailOpen] = useState(false);
   const [bindEmail, setBindEmail] = useState('');
   const [bindingEmail, setBindingEmail] = useState(false);
@@ -524,6 +540,25 @@ export default function ProfileScreen() {
       setCheckingIn(false);
     }
   }, [checkingIn, checkedIn, baseUrl, showToast]);
+
+  // 批量刷新所有已保存账号的剩余额度与签到状态（逐个静默登录查询后恢复当前账号）。
+  // 仅手动触发，避免频繁切换登录触发平台风控。
+  const refreshAllAccounts = useCallback(async () => {
+    if (accRefreshing || savedAccounts.length === 0) return;
+    setAccRefreshing(true);
+    try {
+      const results = await refreshAccountStatuses(savedAccounts, activeAccountId, baseUrl);
+      setAccStatuses(results);
+    } catch {
+      setAccStatuses({});
+      Alert.alert('刷新失败', '未能获取账号额度，请检查网络后重试。');
+    } finally {
+      setAccRefreshing(false);
+      void refreshUser().catch(() => undefined);
+      getWallet().then((w) => { if (w) setWallet(w); }).catch(() => undefined);
+      getCheckinStatus().then((c) => setCheckedIn(c)).catch(() => undefined);
+    }
+  }, [accRefreshing, savedAccounts, activeAccountId, baseUrl, refreshUser]);
 
   const onLogout = () => {
     Alert.alert('退出登录', '确定要退出当前账号吗？', [
@@ -675,7 +710,20 @@ export default function ProfileScreen() {
           {/* 账号切换 */}
           {savedAccounts.length > 1 ? (
             <Card style={{ paddingTop: 14, paddingBottom: 2 }}>
-              <Text style={{ fontSize: 12, fontWeight: '700', color: t.tx3, letterSpacing: 0.5, paddingHorizontal: 16, marginBottom: 2 }}>切换账号</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, marginBottom: 2 }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: t.tx3, letterSpacing: 0.5 }}>切换账号</Text>
+                <Pressable
+                  onPress={() => void refreshAllAccounts()}
+                  disabled={accRefreshing}
+                  hitSlop={10}
+                  style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 99 }, pressed && { opacity: 0.6 }]}
+                >
+                  {accRefreshing
+                    ? <ActivityIndicator size="small" color={t.acTx} />
+                    : <Icons.refresh size={13} color={t.acTx} sw={2} />}
+                  <Text style={{ color: t.acTx, fontSize: 12, fontWeight: '600' }}>{accRefreshing ? '刷新中' : '刷新额度'}</Text>
+                </Pressable>
+              </View>
               {savedAccounts.map((acc) => (
                 <Pressable
                   key={acc.id}
@@ -723,6 +771,11 @@ export default function ProfileScreen() {
                       <Text numberOfLines={1} style={{ fontSize: 11, color: t.tx3, marginTop: 1 }}>
                         {acc.loginMethod === 'password' ? '邮箱登录' : acc.loginMethod === 'phone' ? '手机登录' : '第三方登录'}
                       </Text>
+                      {accountStatusText(accStatuses[acc.id]) ? (
+                        <Text numberOfLines={1} style={{ fontSize: 11, color: t.tx2, marginTop: 1, fontFamily: 'monospace' }}>
+                          {accountStatusText(accStatuses[acc.id])}
+                        </Text>
+                      ) : null}
                     </View>
                   </View>
                   <Pressable

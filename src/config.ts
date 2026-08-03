@@ -1,5 +1,8 @@
 import type { Image, Model, Skill } from '@/api/types';
 
+/** GitHub 发布仓库（「检查更新」从这里查最新 Release 与 APK 下载地址）。 */
+export const GITHUB_RELEASE_REPO = 'SuifengSanqu/monkey-code-mobile-liuge5';
+
 /** 默认技能 ID（与 Web 端 src/utils/config.tsx 一致），始终勾选、不可取消。 */
 export const DEFAULT_SKILL_IDS = [
   'MonkeyCodeOfficialPlugins/main/skills/feature-design',
