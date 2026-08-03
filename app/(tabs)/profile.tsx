@@ -324,7 +324,13 @@ function planLabel(plan?: string): string {
 }
 function fmtTokens(v: number): string {
   if (v >= 1_000_000) return `${(Math.floor(v / 100_000) / 10).toFixed(1)}M`;
-  return v.toLocaleString('zh-CN');
+  if (v > 0) {
+    const m = v / 1_000_000;
+    const two = m.toFixed(2);
+    if (two === '0.00') return v.toLocaleString('zh-CN');
+    return `${two.replace(/0+$/, '').replace(/\.$/, '')}M`;
+  }
+  return '0';
 }
 function maskUserId(id: string): string {
   const v = id.trim();
