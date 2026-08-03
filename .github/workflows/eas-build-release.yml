@@ -2,6 +2,8 @@ name: EAS Build & Publish APK
 
 on:
   push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -56,9 +58,10 @@ jobs:
       - name: Download APK
         env:
           ARTIFACT_URL: ${{ steps.info.outputs.artifact_url }}
+          APP_VERSION: ${{ steps.info.outputs.app_version }}
         run: |
-          curl -sL -o /tmp/monkeycode.apk "$ARTIFACT_URL"
-          ls -lh /tmp/monkeycode.apk
+          curl -sL -o "/tmp/monkeycode-v${APP_VERSION}.apk" "$ARTIFACT_URL"
+          ls -lh "/tmp/monkeycode-v${APP_VERSION}.apk"
 
       - name: Publish to GitHub Release
         env:
@@ -69,8 +72,8 @@ jobs:
           NOTES=$(git log --oneline -12 | sed 's/^/ - /')
           NOTES=$(printf '## MonkeyCode v%s (APK)\n\n%s\n' "$APP_VERSION" "$NOTES")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" /tmp/monkeycode.apk --clobber
+            gh release upload "$TAG" /tmp/monkeycode-v*.apk --clobber
             gh release edit "$TAG" --latest --notes "$NOTES"
           else
-            gh release create "$TAG" /tmp/monkeycode.apk --latest --title "MonkeyCode ${APP_VERSION}" --notes "$NOTES"
+            gh release create "$TAG" /tmp/monkeycode-v*.apk --latest --title "MonkeyCode ${APP_VERSION}" --notes "$NOTES"
           fi
