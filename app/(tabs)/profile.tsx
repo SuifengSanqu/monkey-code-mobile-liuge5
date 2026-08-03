@@ -355,10 +355,13 @@ const CHECKIN_REWARD = 100;
 
 function usageLine(wallet?: { balance?: number; daily_token_balance?: number; daily_token_limit?: number } | null, checkedIn?: boolean): string {
   const credits = Math.floor((wallet?.balance ?? 0) / 1000).toLocaleString('zh-CN');
-  const limit = Math.max(wallet?.daily_token_limit ?? 0, 0);
-  const remaining = limit > 0 ? Math.min(wallet?.daily_token_balance ?? 0, limit) : (wallet?.daily_token_balance ?? 0);
   const parts = [`积分 ${credits}`];
-  if (limit > 0) parts.push(`免费 ${remaining}/${limit}`);
+  const balance = wallet?.daily_token_balance;
+  if (typeof balance === 'number') {
+    const limit = Math.max(wallet?.daily_token_limit ?? 0, 0);
+    const remaining = limit > 0 ? Math.min(balance, limit) : Math.max(balance, 0);
+    parts.push(`剩余 ${fmtTokens(remaining)}`);
+  }
   if (checkedIn !== undefined) parts.push(checkedIn ? '今日已签到' : '今日未签到');
   return parts.join(' · ');
 }
