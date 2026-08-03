@@ -1,0 +1,76 @@
+name: EAS Build & Publish APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eas-build-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set up EAS CLI
+        uses: expo/expo-github-action@v9
+        with:
+          token: ${{ secrets.EXPO_TOKEN }}
+          eas-version: latest
+
+      - name: Build APK on EAS cloud
+        run: eas build --platform android --profile preview --non-interactive --wait --json > /tmp/build.json
+
+      - name: Extract build info
+        id: info
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          d = json.load(open('/tmp/build.json'))
+          b = d[0] if isinstance(d, list) else d
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f"app_version={b.get('appVersion', '0')}\n")
+              f.write(f"build_id={b['id']}\n")
+              f.write(f"artifact_url={b['artifacts']['buildUrl']}\n")
+          PY
+
+      - name: Download APK
+        env:
+          ARTIFACT_URL: ${{ steps.info.outputs.artifact_url }}
+        run: |
+          curl -sL -o /tmp/monkeycode.apk "$ARTIFACT_URL"
+          ls -lh /tmp/monkeycode.apk
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ steps.info.outputs.app_version }}
+        run: |
+          TAG="v${APP_VERSION}"
+          NOTES=$(git log --oneline -12 | sed 's/^/ - /')
+          NOTES=$(printf '## MonkeyCode v%s (APK)\n\n%s\n' "$APP_VERSION" "$NOTES")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" /tmp/monkeycode.apk --clobber
+            gh release edit "$TAG" --latest --notes "$NOTES"
+          else
+            gh release create "$TAG" /tmp/monkeycode.apk --latest --title "MonkeyCode ${APP_VERSION}" --notes "$NOTES"
+          fi
